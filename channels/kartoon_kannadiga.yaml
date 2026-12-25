@@ -1,0 +1,28 @@
+id: kartoon_kannadiga
+name: Kartoon_kannadiga
+theme: >-
+  Fun, warm short stories that explain Kannada, Karnataka, its small everyday details,
+  heritage and why they matter.
+topics: [Kannada words and sayings, Karnataka food, festivals, temples and forts, dynasties, folk arts, districts and place names, writers and inventors]
+avoid: [party politics, elections, language or caste fights, mocking other states, unverified legends told as fact, film gossip]
+audience: Kannadigas aged 15 to 40, in Karnataka and abroad
+language: Kannada
+language_code: kn
+tone: a friendly grandfather and his curious granddaughter; simple spoken Kannada, light humour
+style: cartoon3d
+accent: "#ffd23f"
+cast:
+  ajja: {about: wise and funny grandfather, voice: "", outfit: panche, top: "#fff6e6", accent: "#c62839", hat: peta, hair: bald, hair_color: "#e8e4df", mustache: true, glasses: true}
+  putti: {about: curious 8 year old girl, voice: "", age: child, outfit: saree, top: "#ff7aa8", accent: "#6a4bd1", hair: plaits, bindi: true}
+music: cheerful light instrumental with flute, veena and mridangam, warm and playful, no vocals
+seconds: 35
+schedule: {days: [mon, wed, fri, sun], times: ["19:00"]}
+queue_target: 10           # keep about this many approved videos in the pipeline
+queue_low: 4               # warn below this
+voice_chars_per_month: 30000
+hashtags: ["#kannada", "#karnataka", "#kannadiga"]
+footer: "🤖 AI-assisted animation"
+ai_label: true             # sets Instagram's AI label
+youtube_synthetic: false   # YouTube asks for this only on realistic altered or synthetic content
+made_for_kids: false       # your legal declaration to YouTube: check it for every page
+platforms: {instagram: api, facebook: api, youtube: manual}   # api | manual | off

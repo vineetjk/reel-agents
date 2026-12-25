@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8">
+<style>
+@font-face{font-family:Baloo;font-weight:800;src:url(/kit/fonts/baloo-tamma-2-kannada-800-normal.woff2);unicode-range:U+0964-0965,U+0C80-0CFF,U+1CD0-1CF9,U+200C-200D,U+20B9,U+25CC}
+@font-face{font-family:Baloo;font-weight:800;src:url(/kit/fonts/baloo-tamma-2-latin-800-normal.woff2);unicode-range:U+0000-00FF,U+2000-200B,U+2010-206F,U+20AC}
+body{margin:0;background:#000}</style>
+<script type="module">
+import {drawOverlay} from '/kit/overlay.js';
+const get=async p=>{const r=await fetch(p);return r.ok?r.json():null};
+window.boot=async()=>{
+  const job=await get('/job/job.json');
+  await Promise.all([document.fonts.load('800 60px Baloo','ಕನ್ನಡ'),document.fonts.load('800 60px Baloo','Abc')]);
+  // A job may bring its own film.js (any style). Otherwise the 3D cartoon kit plays film.json.
+  const own=(await fetch('/job/film.js',{method:'HEAD'})).ok;
+  const mod=await import(own?'/job/film.js':'/kit/cartoon3d.js');
+  const film=await get('/job/film.json');
+  const env=await get('/job/envelope.json')||{rate:24,v:[]};
+  const {width:W,height:H}=job.size;
+  const out=document.createElement('canvas');out.width=W;out.height=H;const g=out.getContext('2d');
+  const loud=t=>env.v[Math.floor(t*env.rate)]||0;
+  const player=await mod.create({job,film,W,H,loud});
+  window.frame=(t,q=.93)=>{ // everything must depend on t alone: frames are made in parallel
+    g.clearRect(0,0,W,H);g.drawImage(player.renderAt(t),0,0,W,H);
+    drawOverlay(g,{t,job,film,W,H});
+    return out.toDataURL('image/jpeg',q).slice(23);
+  };
+  return true;
+};
+</script>

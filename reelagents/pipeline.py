@@ -1,0 +1,226 @@
+"""Moves each approved idea along: script -> voice -> submit -> cloud -> review -> ready -> posted."""
+import json, shutil, time
+from datetime import datetime, timedelta
+from . import brain, cloud, core, publish, telegram as tg, voice
+from .core import q, one, set_video, vdir
+from .telegram import esc
+
+ACTIVE = ("script", "script_review", "voice", "submit", "cloud", "deliver", "review", "ready")
+LABEL = {"script": "writing the script", "script_review": "waiting for your script OK", "voice": "recording the voice", "submit": "waiting for Claude cloud", "cloud": "Claude is making the video",
+         "deliver": "sending you the video", "review": "waiting for your final OK", "ready": "ready to post", "posting": "posting", "posted": "posted", "failed": "stopped", "dropped": "dropped"}
+
+
+def quiet():
+    a, b = core.config()["quiet_hours"]; t = core.now().strftime("%H:%M")
+    return (a <= t or t < b) if a > b else a <= t < b
+
+
+def count(cid, *states):
+    return one(f"SELECT COUNT(*) n FROM videos WHERE channel=? AND state IN ({','.join('?' * len(states))})", cid, *states)["n"]
+
+
+# ---- ideas ----
+def show_idea(c, i, idea):
+    src = "\n".join(f"• {esc(s)}" for s in idea["sources"])
+    m = tg.say(f"💡 <b>{esc(idea['title'])}</b>\n<i>{esc(c['name'])} · {esc(idea['format'])}</i>\n\n<b>Hook:</b> {esc(idea['hook'])}\n\n{esc(idea['story'])}\n\n<b>Why now:</b> {esc(idea['why_now'])}\n\n{src}",
+               c["id"], tg.keys([("✅ Make it", f"idea:yes:{i}"), ("✏️ Change", f"idea:edit:{i}"), ("❌ Skip", f"idea:no:{i}")]))
+    q("UPDATE ideas SET msg=? WHERE id=?", m, i)
+
+
+def add_idea(c, idea):
+    i = q("INSERT INTO ideas(channel,title,body,created) VALUES(?,?,?,?)", c["id"], idea["title"], json.dumps(idea, ensure_ascii=False), time.time())
+    show_idea(c, i, idea)
+    return i
+
+
+def find_ideas(c):
+    core.set_kv(f"research:{c['id']}", time.time())
+    ideas = brain.research(c)
+    for x in ideas: add_idea(c, x)
+    if not ideas: tg.say("I found nothing that fits this page well today. I'll look again tomorrow.", c["id"])
+
+
+def approve_idea(i):
+    """True only the first time, so a double tap makes one video."""
+    if not q("UPDATE ideas SET status='yes' WHERE id=? AND status='new'", i): return False
+    x = one("SELECT * FROM ideas WHERE id=?", i)
+    q("INSERT INTO videos(idea,channel,title,state,created) VALUES(?,?,?,?,?)", i, x["channel"], x["title"], "script", time.time())
+    return True
+
+
+def wants_ideas(c):
+    q("UPDATE ideas SET status='old' WHERE channel=? AND status='new' AND created<?", c["id"], time.time() - 10 * 86400)
+    return (not c.get("paused") and not quiet() and time.time() - core.kv(f"research:{c['id']}", 0) > 20 * 3600 and count(c["id"], *ACTIVE) < c.get("queue_target", 10)
+            and one("SELECT COUNT(*) n FROM ideas WHERE channel=? AND status='new'", c["id"])["n"] < 5)
+
+
+# ---- one step of one video ----
+def step(v, c):
+    cfg, d = core.config(), vdir(v["id"])
+    if v["state"] == "script":
+        idea = json.loads(one("SELECT body FROM ideas WHERE id=?", v["idea"])["body"])
+        s = brain.script(c, idea, v["notes"], json.loads(v["script"]) if v["script"] else None)
+        for f in ("film.json", "film.js"): (d / f).unlink(missing_ok=True)
+        ask = cfg["approve_script"]
+        lines = "\n".join(f"<b>{esc(x['speaker'])}:</b> {esc(x['narration'])}" for x in s["scenes"])
+        doubts = "".join(f"\n⚠️ {esc(x)}" for x in s["doubts"])
+        tg.say(f"📝 <b>#{v['id']} {esc(s['title'])}</b>\n\n{lines}\n\n<i>{esc(s['english'])}</i>{doubts}", c["id"],
+               tg.keys([("✅ Record it", f"script:yes:{v['id']}"), ("✏️ Change", f"vid:words:{v['id']}")]) if ask else None)
+        set_video(v["id"], script=json.dumps(s, ensure_ascii=False), title=s["title"], notes="", state="script_review" if ask else "voice", tries=0)
+    elif v["state"] == "voice":
+        s = json.loads(v["script"]); scenes, dur, _ = voice.speak(c, s, d)
+        (d / "timing.json").write_text(json.dumps({"scenes": scenes, "duration": dur}, ensure_ascii=False))
+        set_video(v["id"], state="submit", tries=0)
+    elif v["state"] == "submit":
+        if one("SELECT COUNT(*) n FROM videos WHERE state='cloud'")["n"] >= cfg["render"]["parallel"]: return False
+        t = json.loads((d / "timing.json").read_text())
+        url = cloud.submit(v, c, json.loads(v["script"]), t["scenes"], t["duration"], d)
+        set_video(v["id"], state="cloud", session=url, submitted=time.time())
+    elif v["state"] == "cloud":
+        res = cloud.collect(v, d)
+        if res is None:
+            if time.time() - v["submitted"] > cfg["render"]["timeout_min"] * 60: raise RuntimeError("Claude cloud did not send the video in time")
+            set_video(v["id"], next_try=time.time() + 60); return False
+        t = json.loads((d / "timing.json").read_text())
+        bad = [res.get("error", "it reported a problem")] if not res.get("ok") else cloud.check_video(d / "video.mp4", t["duration"], cfg["video"])
+        if not bad: set_video(v["id"], state="deliver", tries=0, error=None, notes="")
+        cloud.cleanup(v)
+        if bad: raise RuntimeError("; ".join(bad))
+    elif v["state"] == "deliver":  # its own step, so a dropped upload to Telegram never causes a second render
+        show_review(v); set_video(v["id"], state="review", tries=0)
+    return True
+
+
+def show_review(v):
+    s = json.loads(v["script"])
+    tg.video(vdir(v["id"]) / "video.mp4", f"🎬 #{v['id']} {s['title']}\n\n{s['english']}", v["channel"],
+             tg.keys([("✅ Add to queue", f"vid:ok:{v['id']}")], [("🎨 Change picture", f"vid:pic:{v['id']}"), ("📝 Change words", f"vid:words:{v['id']}")], [("🗑 Drop", f"vid:drop:{v['id']}")]))
+
+
+def work_once():
+    """Advance every video that can move, then look for ideas. Returns True if anything moved."""
+    moved, chans = False, core.channels()
+    for v in q("SELECT * FROM videos WHERE state IN ('script','voice','submit','cloud','deliver') AND next_try<? ORDER BY id", time.time()):
+        c = chans.get(v["channel"])
+        if not c or (c.get("paused") and v["state"] != "cloud"): continue
+        try:
+            moved |= bool(step(v, c))
+        except (brain.Busy, cloud.Wait) as e:
+            set_video(v["id"], next_try=time.time() + 1800, error=str(e)); once_a_day("busy", f"⏳ Claude is not available right now, so I'll keep trying every 30 minutes.\n<i>{esc(e)}</i>")
+        except voice.Budget as e:
+            set_video(v["id"], next_try=time.time() + 6 * 3600, error=str(e)); once_a_day(f"voice:{c['id']}", f"🎙 #{v['id']} is waiting. {esc(e)}", c["id"])
+        except Exception as e:
+            core.log("video", v["id"], v["state"], repr(e)); n = v["tries"] + 1
+            if n < 3:
+                # a failed cloud run is sent again as a new revision, so an old result can't be mistaken for it
+                again = {"state": "submit", "rev": v["rev"] + 1, "notes": (v["notes"] + f"\nThe last attempt failed: {str(e)[:300]}").strip()} if v["state"] == "cloud" else {}
+                set_video(v["id"], tries=n, next_try=time.time() + 300 * n, error=str(e)[:500], **again)
+            else:
+                set_video(v["id"], state="failed", error=v["state"] + "|" + str(e)[:500])
+                tg.say(f"⚠️ <b>#{v['id']} {esc(v['title'])}</b> stopped after 3 tries while {LABEL[v['state']]}.\n<i>{esc(str(e)[:400])}</i>" + (f"\n{esc(v['session'])}" if v["session"] else ""), c["id"],
+                       tg.keys([("🔁 Try again", f"vid:retry:{v['id']}"), ("🗑 Drop", f"vid:drop:{v['id']}")]))
+    for c in chans.values():
+        if wants_ideas(c):
+            try: find_ideas(c); moved = True
+            except Exception as e:
+                core.log("research", c["id"], repr(e)); core.set_kv(f"research:{c['id']}", time.time() - 19 * 3600)  # again in an hour
+    return moved
+
+
+def once_a_day(key, text, cid=None):
+    k, today = f"told:{key}", core.now().strftime("%Y-%m-%d")
+    if core.kv(k) != today: core.set_kv(k, today); tg.say(text, cid)
+
+
+# ---- posting ----
+def last_slot(c, now):
+    """The newest posting time that has passed in the last 3 hours, or None."""
+    best = None
+    for back in (0, 1):
+        day = now - timedelta(days=back)
+        if core.DAYS[day.weekday()] not in c["schedule"]["days"]: continue
+        for t in c["schedule"]["times"]:
+            h, m = map(int, str(t).split(":")); s = day.replace(hour=h, minute=m, second=0, microsecond=0)
+            if s <= now < s + timedelta(hours=3) and (best is None or s > best): best = s
+    return best
+
+
+def start_posting(v, c):
+    if not q("UPDATE videos SET state='posting' WHERE id=? AND state='ready'", v["id"]): return
+    for p in ("instagram", "facebook", "youtube"):
+        mode = (c.get("platforms") or {}).get(p, "off")
+        if mode == "off": continue
+        if mode == "api" and not core.accounts(c["id"]).get(p): mode = "manual"
+        q("INSERT OR IGNORE INTO posts(video,platform,status,created) VALUES(?,?,?,?)", v["id"], p, "due" if mode == "api" else "manual", time.time())
+    m = [r["platform"] for r in q("SELECT platform FROM posts WHERE video=? AND status='manual'", v["id"])]
+    if m:
+        s = json.loads(v["script"])
+        tg.video(vdir(v["id"]) / "video.mp4", f"📤 Time to post #{v['id']} yourself on: {', '.join(m)}\nTitle: {s['youtube_title']}", c["id"], tg.keys(*[[(f"✅ Posted on {p}", f"post:sent:{v['id']}:{p}")] for p in m]))
+        tg.say(f"<code>{esc(full_caption(c, s))}</code>", c["id"])
+    finish(v["id"])
+
+
+def full_caption(c, s):
+    tags = list(dict.fromkeys(t if t.startswith("#") else "#" + t for t in s["hashtags"] + c.get("hashtags", [])))[:12]
+    return "\n\n".join(x for x in (s["caption"], c.get("footer", ""), " ".join(tags)) if x)
+
+
+def finish(vid):
+    left = one("SELECT COUNT(*) n FROM posts WHERE video=? AND status NOT IN ('sent','failed')", vid)["n"]
+    if not left and q("UPDATE videos SET state='posted', posted_at=? WHERE id=? AND state='posting'", time.time(), vid):
+        v = one("SELECT * FROM videos WHERE id=?", vid); c = core.channels().get(v["channel"])
+        if c and count(c["id"], "ready") < c.get("queue_low", 4):
+            once_a_day(f"low:{c['id']}", f"📉 Only {count(c['id'], 'ready')} videos are ready for {esc(c['name'])}. Approve a few ideas, or send /ideas.", c["id"])
+
+
+def post_once():
+    now, chans = core.now(), core.channels()
+    for c in chans.values():
+        s = None if c.get("paused") else last_slot(c, now)
+        if s and core.kv(f"slot:{c['id']}", "") < s.isoformat():
+            v = one("SELECT * FROM videos WHERE channel=? AND state='ready' ORDER BY ready_at LIMIT 1", c["id"])
+            if v: core.set_kv(f"slot:{c['id']}", s.isoformat()); start_posting(v, c)
+            else: once_a_day(f"empty:{c['id']}", f"😶 It's posting time for {esc(c['name'])}, but no video is ready.", c["id"])
+    for p in q("SELECT p.*, v.channel, v.script, v.title FROM posts p JOIN videos v ON v.id=p.video WHERE p.status='due' AND p.next_try<? ORDER BY p.id", time.time()):
+        c = chans.get(p["channel"])
+        if not c: continue
+        acc, s = core.accounts(c["id"]).get(p["platform"]), json.loads(p["script"])
+        q("UPDATE posts SET status='sending', tries=tries+1 WHERE id=?", p["id"])
+        try:
+            if not acc: raise RuntimeError("this account is not connected")
+            rid, url = publish.SEND[p["platform"]](acc, vdir(p["video"]) / "video.mp4", full_caption(c, s), c, s)
+            q("UPDATE posts SET status='sent', remote=?, url=? WHERE id=?", rid, url, p["id"])
+            tg.say(f"✅ #{p['video']} {esc(p['title'])} is on {p['platform']}\n{esc(url)}", c["id"])
+        except publish.Unsure as e:
+            unsure(p, c, e)
+        except Exception as e:
+            core.log("post", p["platform"], repr(e))
+            if p["tries"] < 3: q("UPDATE posts SET status='due', next_try=?, error=? WHERE id=?", time.time() + [300, 1200, 3600][p["tries"]], str(e)[:400], p["id"])
+            else:
+                q("UPDATE posts SET status='failed', error=? WHERE id=?", str(e)[:400], p["id"])
+                tg.say(f"⚠️ #{p['video']} could not be posted on {p['platform']}.\n<i>{esc(str(e)[:400])}</i>", c["id"], tg.keys([("🔁 Try again", f"post:retry:{p['video']}:{p['platform']}")]))
+        finish(p["video"])
+
+
+def unsure(p, c, e):
+    q("UPDATE posts SET status='unsure', error=? WHERE id=?", str(e)[:400], p["id"])
+    tg.say(f"❓ I lost the connection while posting #{p['video']} on {p['platform']}. Please look at the page: is it there?", c["id"],
+           tg.keys([("Yes, it's there", f"post:sent:{p['video']}:{p['platform']}"), ("No, post it", f"post:retry:{p['video']}:{p['platform']}")]))
+
+
+def recover():
+    """After a power cut: anything caught in the middle of posting is asked about, never posted twice."""
+    for p in q("SELECT p.*, v.channel FROM posts p JOIN videos v ON v.id=p.video WHERE p.status='sending'"):
+        c = core.channels().get(p["channel"])
+        if c: unsure(p, c, "restarted while posting")
+
+
+def daily():
+    today = core.now().strftime("%Y-%m-%d")
+    if core.kv("daily") == today: return
+    core.set_kv("daily", today)
+    for p in q("SELECT p.*, v.channel FROM posts p JOIN videos v ON v.id=p.video WHERE p.status='sent' AND p.remote IS NOT NULL AND p.created>?", time.time() - 30 * 86400):
+        try: q("UPDATE posts SET stats=? WHERE id=?", json.dumps(publish.stats(p["platform"], core.accounts(p["channel"])[p["platform"]], p["remote"])), p["id"])
+        except Exception as e: core.log("stats", p["platform"], repr(e))
+    for v in q("SELECT id FROM videos WHERE (state='posted' AND posted_at<?) OR state='dropped'", time.time() - core.config()["keep_days"] * 86400):
+        shutil.rmtree(core.DATA / "videos" / str(v["id"]), ignore_errors=True)

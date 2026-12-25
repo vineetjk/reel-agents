@@ -1,0 +1,91 @@
+"""Hands render jobs to Claude in the cloud: files travel through your private GitHub repo, the start signal through the scheduled task's API trigger."""
+import json, re, shutil, subprocess
+import requests
+from . import core
+
+
+class Wait(Exception):
+    """The cloud cannot take a job right now."""
+
+
+def git(*a, cwd=None, binary=False):
+    r = subprocess.run(["git", *map(str, a)], cwd=cwd or repo(), capture_output=True, timeout=600)
+    if r.returncode: raise RuntimeError(f"git {a[0]}: " + r.stderr.decode(errors="replace")[-300:])
+    return r.stdout if binary else r.stdout.decode()
+
+
+def repo():
+    d = core.DATA / "gitwork"
+    if not (d / ".git").exists():
+        url = git("remote", "get-url", "origin", cwd=core.ROOT).strip()
+        subprocess.run(["git", "clone", "-q", "--depth", "1", url, str(d)], check=True, timeout=600)
+        for k in ("user.name", "user.email"):
+            git("config", k, git("config", k, cwd=core.ROOT).strip(), cwd=d)
+    return d
+
+
+def job_id(v):
+    return f"{v['channel']}-{v['id']}-r{v['rev']}"
+
+
+def submit(v, c, script, scenes, duration, d):
+    jid, cfg, r = job_id(v), core.config(), repo()
+    git("fetch", "-q", "--depth", "1", "origin", "HEAD"); git("checkout", "-q", "-f", "-B", f"job/{jid}", "FETCH_HEAD"); git("clean", "-fdq")
+    w = r / "work" / jid; shutil.rmtree(w, ignore_errors=True); w.mkdir(parents=True)
+    job = {"id": jid, "title": script["title"], "size": {"width": cfg["video"]["width"], "height": cfg["video"]["height"]}, "fps": cfg["video"]["fps"], "duration": duration,
+           "style": c.get("style", "cartoon3d"), "notes": v["notes"] or "", "channel": {k: c.get(k) for k in ("name", "theme", "tone", "accent", "language", "avoid")} |
+           {"cast": {k: {a: b for a, b in p.items() if a != "voice"} for k, p in c["cast"].items()}},
+           "author": {"name": git("config", "user.name").strip(), "email": git("config", "user.email").strip()}, "scenes": scenes}
+    (w / "job.json").write_text(json.dumps(job, ensure_ascii=False, indent=1))
+    for f in ("voice.mp3", "audio.m4a"): shutil.copy(d / f, w / f)
+    for f in ("film.json", "film.js"):
+        if (d / f).exists(): shutil.copy(d / f, w / f)
+    git("add", "-f", f"work/{jid}"); git("commit", "-q", "-m", f"Job {jid}"); git("push", "-q", "-f", "origin", f"job/{jid}")
+    return fire(jid)
+
+
+def fire(jid):
+    s = core.secrets()["cloud"]
+    if not re.fullmatch(r"https://api\.anthropic\.com/v1/claude_code/routines/[\w-]+/fire", s["url"]): raise RuntimeError("the Fire URL looks wrong")
+    r = requests.post(s["url"], json={"text": f"render {jid}"}, timeout=60, headers={"Authorization": "Bearer " + s["token"],
+                      "anthropic-version": "2023-06-01", "anthropic-beta": "experimental-cc-routine-2026-04-01"})
+    if r.status_code == 429 or r.status_code >= 500: raise Wait(f"Claude cloud is busy or the plan limit is reached ({r.status_code})")
+    if not r.ok: raise RuntimeError(f"Claude cloud refused the job ({r.status_code}): {r.text[:200]}")
+    return r.json().get("claude_code_session_url", "")
+
+
+def collect(v, d):
+    """None while Claude is still working, else the result dict. Files land in d."""
+    jid = job_id(v); br = f"claude/{jid}"
+    if not git("ls-remote", "origin", f"refs/heads/{br}").strip(): return None
+    git("fetch", "-q", "--depth", "1", "origin", f"+refs/heads/{br}:refs/remotes/origin/{br}")
+    names = set(git("ls-tree", "-r", "--name-only", f"origin/{br}", f"work/{jid}").split("\n"))
+    if f"work/{jid}/out/result.json" not in names: return None
+    get = lambda f: git("show", f"origin/{br}:work/{jid}/{f}", binary=True)
+    res = json.loads(get("out/result.json"))
+    if res.get("ok") and f"work/{jid}/out/video.mp4" in names:
+        tmp = d / "video.tmp"; tmp.write_bytes(get("out/video.mp4")); tmp.replace(d / "video.mp4")
+        for f in ("film.json", "film.js"):
+            if f"work/{jid}/{f}" in names: (d / f).write_bytes(get(f))
+    return res
+
+
+def cleanup(v):
+    for b in (f"claude/{job_id(v)}", f"job/{job_id(v)}"):
+        try: git("push", "-q", "origin", "--delete", b)
+        except RuntimeError as e: core.log("cleanup", e)
+
+
+def check_video(f, duration, size):
+    """The Pi's own check of what came back; returns a list of problems."""
+    if not f.exists(): return ["no video came back"]
+    p = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(f)], capture_output=True, text=True).stdout or "{}")
+    v = next((s for s in p.get("streams", []) if s["codec_type"] == "video"), None)
+    bad = []
+    if not v: return ["the file has no picture"]
+    if (v["width"], v["height"]) != (size["width"], size["height"]): bad.append(f"size is {v['width']}x{v['height']}")
+    if v["codec_name"] != "h264": bad.append("it is not H.264")
+    if not any(s["codec_type"] == "audio" for s in p["streams"]): bad.append("it has no sound")
+    if abs(float(p["format"]["duration"]) - duration) > 0.7: bad.append(f"it is {float(p['format']['duration']):.1f} s instead of {duration:.1f} s")
+    if f.stat().st_size > 49e6: bad.append("it is over 49 MB, too big for Telegram")
+    return bad

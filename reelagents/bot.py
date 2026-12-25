@@ -1,0 +1,185 @@
+"""Telegram: buttons, commands and plain messages. Everyone except the owner is ignored."""
+import time
+from concurrent.futures import ThreadPoolExecutor
+from . import brain, core, pipeline as pl, telegram as tg, voice
+from .core import one, q
+from .telegram import esc
+
+slow = ThreadPoolExecutor(1)
+HELP = """Just write to me normally, in English or Kannada. For example: <i>make one about Channapatna toys</i>, <i>post at 8pm instead</i>, <i>start a new page about space facts</i>.
+
+/ideas – find ideas now
+/queue – what is being made and what is ready
+/status – all pages at a glance
+/post 12 – post video 12 now
+/pause and /resume – stop or start a page
+/voices – your ElevenLabs voices
+/voice page cast voice_id – choose a voice
+/here – use this group, with one topic per page"""
+
+
+def status():
+    out = []
+    for c in core.channels().values():
+        n = lambda *s: pl.count(c["id"], *s)
+        ideas = one("SELECT COUNT(*) n FROM ideas WHERE channel=? AND status='new'", c["id"])["n"]
+        plat = ", ".join(p + (":" + m if m != "api" else "" if core.accounts(c["id"]).get(p) else ":not connected") for p, m in (c.get("platforms") or {}).items())
+        out.append(f"{'⏸' if c.get('paused') else '▶️'} <b>{esc(c['name'])}</b> ({c['id']})\nReady {n('ready')} · being made {n('script', 'voice', 'submit', 'cloud', 'deliver')} · needs you {n('script_review', 'review')} · ideas waiting {ideas} · posted {n('posted')}\n"
+                   f"Posts {', '.join(c['schedule']['days'])} at {', '.join(map(str, c['schedule']['times']))}\nVoice this month {core.used(c['id'], 'voice')}/{c.get('voice_chars_per_month', 30000)}\n{plat}")
+    return "\n\n".join(out) or "There are no pages yet. Tell me about one and I'll set it up."
+
+
+def queue(cid=None):
+    rows = q("SELECT * FROM videos WHERE state NOT IN ('posted','dropped') ORDER BY channel, COALESCE(ready_at, 9e12), id")
+    return "\n".join(f"#{v['id']} {esc(v['title'])} – {pl.LABEL[v['state']]}" for v in rows if not cid or v["channel"] == cid) or "The pipeline is empty. Send /ideas."
+
+
+def pick(cid, thread=None):
+    chans = core.channels()
+    if cid in chans: return chans[cid]
+    chat = core.kv("chat")
+    for k, c in chans.items():
+        if thread and core.kv(f"topic:{chat}:{k}") == thread: return c
+    return next(iter(chans.values())) if len(chans) == 1 else None
+
+
+def background(f, *a, cid=None):
+    def run():
+        try: f(*a)
+        except Exception as e:
+            core.log("bot", repr(e))
+            try: tg.say(f"⚠️ That didn't work: {esc(str(e)[:400])}", cid)
+            except Exception as e2: core.log("bot", repr(e2))
+    slow.submit(run)
+
+
+def set_paused(c, on):
+    c["paused"] = on; core.save_channel(c); tg.say(f"{'⏸ Paused' if on else '▶️ Running'}: {esc(c['name'])}", c["id"])
+
+
+def profile_change(text, c=None):
+    new, summary = brain.edit_channel(text, c)
+    if c: new["id"] = c["id"]
+    elif new.get("id") in core.channels(): new["id"] = f"{new['id'][:26]}_{int(time.time()) % 1000}"
+    bad = core.check_channel(new)
+    if bad: raise ValueError("the page settings came out wrong (" + "; ".join(bad) + "). Please say it another way.")
+    k = f"draft{int(time.time())}"; core.set_kv(k, new)
+    diff = "\n".join(f"• {esc(x)}: {esc(str(new.get(x))[:300])}" for x in new if not c or new.get(x) != c.get(x))
+    tg.say(f"⚙️ {esc(summary)}\n\n{diff}", c and c["id"], tg.keys([("✅ Save", f"page:save:{k}"), ("❌ Cancel", f"page:no:{k}")]))
+
+
+def own_idea(c, text):
+    tg.say("👍 Checking the facts for that idea…", c["id"]); pl.add_idea(c, brain.own_idea(c, text))
+
+
+def free_text(text, thread):
+    r = brain.route(text, status() + "\n\n" + queue()); a, c = r["action"], pick(r["channel"], thread)
+    if a == "answer": return tg.say(esc(r["text"]), c and c["id"])
+    if a == "show_status": return tg.say(status())
+    if a == "show_queue": return tg.say(queue(c and c["id"]))
+    if a == "new_channel": return profile_change(text)
+    if not c: return tg.say("Which page is that for? " + ", ".join(core.channels()))
+    if a == "add_idea": own_idea(c, r["text"] or text)
+    elif a == "find_ideas": tg.say("🔎 Looking for ideas. This takes a few minutes.", c["id"]); pl.find_ideas(c)
+    elif a in ("pause", "resume"): set_paused(c, a == "pause")
+    elif a == "edit_channel": profile_change(text, c)
+
+
+def set_voice(args):
+    c = core.channels().get(args[0]) if len(args) == 3 else None
+    if not c or args[1] not in c["cast"]: return tg.say("Send it like this: /voice kartoon_kannadiga ajja VOICE_ID")
+    c["cast"][args[1]]["voice"] = args[2]; core.save_channel(c)
+    q("UPDATE videos SET next_try=0 WHERE channel=? AND state='voice'", c["id"])
+    tg.say(f"🎙 {esc(args[1])}'s voice is set.", c["id"])
+
+
+def voices():
+    r = voice.requests.get(voice.API + "/voices", headers={"xi-api-key": core.secrets()["elevenlabs"]}, timeout=60); r.raise_for_status()
+    tg.say("\n".join(f"{esc(v['name'])}: <code>{v['voice_id']}</code>" for v in r.json()["voices"][:60]) or "No voices yet. Add some in ElevenLabs first.")
+
+
+def on_message(m):
+    text, thread = (m.get("text") or "").strip(), m.get("message_thread_id")
+    if not text: return tg.say("I can only read text messages for now.")
+    wait = core.kv("waiting")
+    if text.startswith("/"):
+        core.set_kv("waiting", None)
+        cmd, *args = text.split(); cmd = cmd[1:].split("@")[0].lower(); c = pick(args[0] if args else "", thread)
+        if cmd == "status": tg.say(status())
+        elif cmd == "queue": tg.say(queue())
+        elif cmd == "ideas":
+            for x in ([c] if c else core.channels().values()):
+                tg.say("🔎 Looking for ideas. This takes a few minutes.", x["id"]); background(pl.find_ideas, x, cid=x["id"])
+        elif cmd in ("pause", "resume") and c: set_paused(c, cmd == "pause")
+        elif cmd in ("pause", "resume"): tg.say("Which page? " + ", ".join(core.channels()))
+        elif cmd == "post":
+            v = one("SELECT * FROM videos WHERE id=? AND state='ready'", int(args[0])) if args and args[0].isdigit() else None
+            if v: pl.start_posting(v, core.channels()[v["channel"]])
+            else: tg.say("Send /post and the number of a ready video. /queue shows them.")
+        elif cmd == "voice": set_voice(args)
+        elif cmd == "voices": background(voices)
+        elif cmd == "here":
+            if m["chat"].get("is_forum"): tg.make_topics(m["chat"]["id"]); tg.say("Done. Each page now has its own topic here.")
+            else: tg.say("Turn on Topics in this group's settings and make me an admin who can manage topics, then send /here again.")
+        else: tg.say(HELP)
+        return
+    if wait:
+        core.set_kv("waiting", None); kind, i = wait
+        if kind == "idea":
+            x = one("SELECT * FROM ideas WHERE id=?", i); c = core.channels()[x["channel"]]; q("UPDATE ideas SET status='changed' WHERE id=?", i)
+            return background(own_idea, c, f"{x['title']}. Change it like this: {text}", cid=c["id"])
+        v = one("SELECT * FROM videos WHERE id=? AND state IN ('review','script_review','ready')", i)
+        if not v: return tg.say("That video has already moved on, so I left it alone.")
+        core.set_video(i, state="script" if kind == "words" else "submit", notes=text, rev=v["rev"] + 1, tries=0, next_try=0)
+        return tg.say(f"👍 Changing #{i}. I'll send you the new version.", v["channel"])
+    background(free_text, text, thread)
+
+
+def on_button(data):
+    """Returns the short text shown on the phone. Each change checks the current state, so old buttons do nothing."""
+    kind, act, key, *rest = data.split(":")
+    if kind == "idea":
+        i = int(key)
+        if act == "yes": return "On it! The script is next." if pl.approve_idea(i) else "Already handled"
+        if act == "no": return "Skipped" if q("UPDATE ideas SET status='no' WHERE id=? AND status='new'", i) else "Already handled"
+        core.set_kv("waiting", ["idea", i]); tg.say("What should change about this idea? (/cancel to leave it)", one("SELECT channel FROM ideas WHERE id=?", i)["channel"]); return ""
+    if kind == "script": return "Recording" if q("UPDATE videos SET state='voice' WHERE id=? AND state='script_review'", int(key)) else "Already handled"
+    if kind == "vid":
+        i = int(key); v = one("SELECT * FROM videos WHERE id=?", i)
+        if act == "ok": return "Added to the queue" if q("UPDATE videos SET state='ready', ready_at=? WHERE id=? AND state='review'", time.time(), i) else "Already handled"
+        if act == "drop": return "Dropped" if q("UPDATE videos SET state='dropped' WHERE id=? AND state IN ('review','script_review','ready','failed')", i) else "Already handled"
+        if act == "retry":
+            back = (v["error"] or "").split("|")[0]
+            return "Trying again" if back in pl.ACTIVE and q("UPDATE videos SET state=?, tries=0, next_try=0, rev=rev+1 WHERE id=? AND state='failed'", "submit" if back == "cloud" else back, i) else "Already handled"
+        core.set_kv("waiting", [act, i]); tg.say(f"What should change in the {'picture' if act == 'pic' else 'words'} of #{i}? (/cancel to leave it)", v["channel"]); return ""
+    if kind == "post":
+        i, p = int(key), rest[0]
+        if act == "sent":
+            ok = q("UPDATE posts SET status='sent' WHERE video=? AND platform=? AND status IN ('manual','unsure')", i, p); pl.finish(i); return "Great!" if ok else "Already handled"
+        ok = q("UPDATE posts SET status='due', tries=0, next_try=0 WHERE video=? AND platform=? AND status IN ('unsure','failed')", i, p)
+        q("UPDATE videos SET state='posting' WHERE id=? AND state='posted'", i) if ok else None
+        return "Posting again" if ok else "Already handled"
+    if kind == "page":
+        d = core.kv(key); core.set_kv(key, None)
+        if act == "no" or not d: return "Cancelled" if act == "no" else "Already handled"
+        core.save_channel(d); chat = core.kv("chat")
+        if chat: tg.make_topics(chat)
+        tg.say(f"Saved <b>{esc(d['name'])}</b>." + ("" if all(x.get("voice") for x in d["cast"].values()) else "\nChoose voices with /voices and /voice before its first video."), d["id"]); return "Saved"
+
+
+def listen():
+    owner = core.secrets()["owner"]
+    while True:
+        try:
+            for u in tg.api("getUpdates", offset=core.kv("offset", 0), timeout=70, poll=50, allowed_updates=["message", "callback_query"]):
+                core.set_kv("offset", u["update_id"] + 1)
+                m, b = u.get("message"), u.get("callback_query")
+                if (m or b or {}).get("from", {}).get("id") != owner: continue
+                try:
+                    if m: on_message(m)
+                    else:
+                        t = on_button(b["data"]) or ""; tg.api("answerCallbackQuery", callback_query_id=b["id"], text=t)
+                except Exception as e:
+                    core.log("bot", repr(e)); tg.say(f"⚠️ That didn't work: {esc(str(e)[:300])}")
+        except Exception as e:
+            core.log("telegram", repr(e)); time.sleep(5)

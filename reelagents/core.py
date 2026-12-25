@@ -1,0 +1,149 @@
+"""Paths, settings and the database."""
+import json, os, re, sqlite3, threading, time
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = Path(os.environ.get("REEL_DATA", ROOT / "data"))
+SECRETS = DATA / "secrets.json"
+CHANNEL_KEYS = {"id", "name", "theme", "topics", "avoid", "audience", "language", "language_code", "tone", "style", "accent", "cast",
+                "music", "seconds", "schedule", "queue_target", "queue_low", "voice_chars_per_month", "hashtags", "footer", "ai_label",
+                "youtube_synthetic", "made_for_kids", "platforms", "paused"}
+DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def config():
+    base = yaml.safe_load((ROOT / "config.example.yaml").read_text())
+    mine = DATA / "config.yaml"
+    for k, v in ((yaml.safe_load(mine.read_text()) or {}) if mine.exists() else {}).items():
+        base[k] = {**base[k], **v} if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return base
+
+
+def now():
+    return datetime.now(ZoneInfo(config()["timezone"]))
+
+
+def secrets():
+    return json.loads(SECRETS.read_text()) if SECRETS.exists() else {}
+
+
+def save_secrets(**kw):
+    s = secrets(); s.update(kw)
+    SECRETS.parent.mkdir(parents=True, exist_ok=True)
+    tmp = SECRETS.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(s, f, indent=1)
+    os.replace(tmp, SECRETS)
+
+
+def accounts(cid):
+    return secrets().get("accounts", {}).get(cid, {})
+
+
+def save_account(cid, platform, value):
+    a = secrets().get("accounts", {}); a.setdefault(cid, {})[platform] = value
+    save_secrets(accounts=a)
+
+
+# ---- channels (one yaml file per page) ----
+def channel_dir():
+    d = DATA / "channels"
+    if not d.exists():
+        d.mkdir(parents=True)
+        for f in (ROOT / "channels").glob("*.yaml"):
+            (d / f.name).write_text(f.read_text())
+    return d
+
+
+def channels():
+    out = {}
+    for f in sorted(channel_dir().glob("*.yaml")):
+        c = yaml.safe_load(f.read_text()); out[c["id"]] = c
+    return out
+
+
+def check_channel(c):
+    """Returns a list of problems; empty means the page profile is usable."""
+    bad = []
+    if not re.fullmatch(r"[a-z0-9_]{3,30}", str(c.get("id", ""))): bad.append("id must be 3-30 of a-z, 0-9 or _")
+    for k in ("name", "theme", "language", "cast", "schedule"):
+        if not c.get(k): bad.append(f"{k} is missing")
+    extra = set(c) - CHANNEL_KEYS
+    if extra: bad.append("unknown fields: " + ", ".join(sorted(extra)))
+    if not isinstance(c.get("cast"), dict) or not all(isinstance(v, dict) for v in c["cast"].values()): bad.append("cast must map ids to looks")
+    s = c.get("schedule") or {}
+    if not s.get("days") or set(s["days"]) - set(DAYS): bad.append("schedule.days must be from " + ", ".join(DAYS))
+    if not s.get("times") or not all(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(t)) for t in s["times"]): bad.append('schedule.times must look like "19:00"')
+    if not 10 <= int(c.get("seconds", 35)) <= 85: bad.append("seconds must be 10-85")
+    if set((c.get("platforms") or {}).values()) - {"api", "manual", "off"}: bad.append("platforms must be api, manual or off")
+    return bad
+
+
+def save_channel(c):
+    bad = check_channel(c)
+    if bad: raise ValueError("; ".join(bad))
+    f = channel_dir() / f"{c['id']}.yaml"; tmp = f.with_suffix(".tmp")
+    tmp.write_text(yaml.safe_dump(c, allow_unicode=True, sort_keys=False)); os.replace(tmp, f)
+
+
+# ---- database ----
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS ideas(id INTEGER PRIMARY KEY, channel TEXT, title TEXT, body TEXT, status TEXT DEFAULT 'new', msg INTEGER, created REAL);
+CREATE TABLE IF NOT EXISTS videos(id INTEGER PRIMARY KEY, idea INTEGER, channel TEXT, title TEXT, state TEXT, rev INTEGER DEFAULT 1, notes TEXT DEFAULT '',
+  script TEXT, tries INTEGER DEFAULT 0, next_try REAL DEFAULT 0, error TEXT, session TEXT, submitted REAL, ready_at REAL, posted_at REAL, created REAL);
+CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY, video INTEGER, platform TEXT, status TEXT, remote TEXT, url TEXT, error TEXT, tries INTEGER DEFAULT 0,
+  next_try REAL DEFAULT 0, created REAL, stats TEXT, UNIQUE(video, platform));
+CREATE TABLE IF NOT EXISTS usage(channel TEXT, month TEXT, kind TEXT, n INTEGER, PRIMARY KEY(channel, month, kind));
+CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+"""
+_lock, _db = threading.RLock(), {}
+
+
+def q(sql, *a):
+    """Run one statement; rows come back as dicts, an insert returns its id."""
+    with _lock:
+        p = str(DATA / "reels.db")
+        if p not in _db:
+            DATA.mkdir(parents=True, exist_ok=True)
+            c = sqlite3.connect(p, check_same_thread=False); c.row_factory = sqlite3.Row
+            c.execute("PRAGMA journal_mode=WAL"); c.executescript(SCHEMA); _db[p] = c
+        cur = _db[p].execute(sql, a)
+        rows = [dict(r) for r in cur.fetchall()] if cur.description else None
+        _db[p].commit()
+        return rows if rows is not None else (cur.lastrowid if sql.lstrip()[:6].upper() == "INSERT" else cur.rowcount)
+
+
+def one(sql, *a):
+    r = q(sql, *a); return r[0] if r else None
+
+
+def kv(k, default=None):
+    r = one("SELECT v FROM kv WHERE k=?", k); return json.loads(r["v"]) if r else default
+
+
+def set_kv(k, v):
+    q("INSERT INTO kv VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", k, json.dumps(v))
+
+
+def use(channel, kind, n):
+    q("INSERT INTO usage VALUES(?,?,?,?) ON CONFLICT(channel,month,kind) DO UPDATE SET n=n+excluded.n", channel, now().strftime("%Y-%m"), kind, n)
+
+
+def used(channel, kind):
+    r = one("SELECT n FROM usage WHERE channel=? AND month=? AND kind=?", channel, now().strftime("%Y-%m"), kind); return r["n"] if r else 0
+
+
+def set_video(vid, **kw):
+    q(f"UPDATE videos SET {','.join(k + '=?' for k in kw)} WHERE id=?", *kw.values(), vid)
+
+
+def vdir(vid):
+    d = DATA / "videos" / str(vid); d.mkdir(parents=True, exist_ok=True); return d
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)

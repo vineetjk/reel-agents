@@ -1,0 +1,16 @@
+# Copied to data/config.yaml by the setup. Everything here applies to all pages.
+timezone: Asia/Kolkata
+claude:
+  model: sonnet            # model for ideas, scripts and checks on the Pi (uses your Claude plan)
+  timeout_s: 900
+video: {width: 1080, height: 1920, fps: 24}
+voice:
+  model: eleven_v3         # supports Kannada; eleven_v4 does too
+  music_model: music_v2_5
+render:
+  parallel: 1              # cloud jobs at the same time
+  timeout_min: 120
+approve_script: false      # true = also ask you to approve each script before it is voiced
+quiet_hours: ["22:30", "07:30"]   # no idea messages in this window
+keep_days: 30              # posted videos are deleted from the Pi after this
+graph_version: v25.0

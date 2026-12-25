@@ -1,0 +1,9 @@
+node_modules/
+.env
+data/
+secrets/
+__pycache__/
+.venv/
+jobs/
+*.pyc
+.pytest_cache/

@@ -1,0 +1,46 @@
+# Reel studio
+
+You make one short vertical video per job. The Raspberry Pi sends jobs on a `job/<id>` branch and collects the result from `claude/<id>`.
+A video job works only inside `work/<id>/`. Never touch `reelagents/`, `studio/` or other jobs.
+
+## A job, step by step
+1. `git fetch origin job/<id> && git checkout -B claude/<id> origin/job/<id>`
+2. `[ -d studio/node_modules ] || npm ci --prefix studio`; if `ffmpeg` is missing, `apt-get update && apt-get install -y ffmpeg`.
+3. Read `work/<id>/job.json`: page look and cast, the chosen `style`, `notes`, and each scene's `narration`, `visual`, `speaker`, `start`, `end`.
+   The narration is approved and already voiced: never change its words, order or timing. If `work/<id>/film.json` or `film.js` is there, this is a revision: change only what `notes` asks for.
+4. Direct the film (below), then `node studio/render.mjs work/<id> --sheet` and **look at** `out/sheet.jpg`.
+   Check: does every scene show what its narration says, is anyone cropped, floating or overlapping, is text readable, do the shots vary? Fix and look again until it is right.
+5. `node studio/render.mjs work/<id>` in the background, polling it (it can take several minutes). It is resumable; after a fix use `--scene 2,3` or `--fresh`.
+6. Look at 3 stills from `out/video.mp4`, then write `out/result.json`: `{"ok":true,"summary":"one line"}`. If you cannot finish: `{"ok":false,"error":"why"}` and still push.
+7. Commit `film.json`/`film.js`, `out/video.mp4`, `out/sheet.jpg`, `out/result.json` with `git add -f`, as the author in `job.json` → `author` (`git -c user.name=… -c user.email=… commit`), with no co-author or tool lines. Then `git push -f origin claude/<id>`. Open no pull request. Keep the video under 48 MB.
+
+## Two ways to direct
+**Default style `cartoon3d`: write `film.json`.** One entry per job scene, same order.
+```json
+{"accent":"#ffd23f","scenes":[{
+  "place":"village|city|temple|hills|beach|forest|fort|kitchen|classroom|stage",
+  "time":"day|morning|evening|night",
+  "camera":"wide|medium|close|push_in|pull_out|pan_left|pan_right|low|top|orbit", "focus_x":0,
+  "speaker":"cast id whose mouth moves",
+  "characters":[{"id":"cast id","x":-0.6,"z":0,"to_x":0.4,"turn":20,
+     "action":"idle|talk|wave|point|cheer|jump|walk|think|namaste|eat|dance","emotion":"happy|excited|surprised|sad|angry","look":{}}],
+  "props":[{"name":"coconut_tree|tree|bush|house|temple|pillar|lamp|table|coffee|idli|dosa|book|flag|auto|boat|drum|elephant|board|rock|rangoli",
+     "x":0,"y":0,"z":-1,"scale":1,"turn":0,"motion":"spin|bob|drive|pop","to_x":3},
+    {"custom":[{"shape":"box|sphere|cylinder|cone|torus|ring|capsule|pyramid|halfsphere","color":"#hex","pos":[0,0.5,0],"size":[1,1,1],"rot":[0,0,0],"glow":0}],"x":1,"z":0}],
+  "effect":"petals|sparkle|rain|fireflies|confetti", "title":"2-4 words, only when it helps"}]}
+```
+- 1 unit is about 1 m, y=0 is the ground, the camera looks from +z. Adults are about 2 m tall. Keep people within x ±0.8. Table top is y 0.83 × its scale.
+- Whatever the narration is about must be **on screen**. If no prop fits, model it with `custom` (8–40 parts makes a good object).
+- Cast looks live in `job.channel.cast`; `film.cast` adds one-off people. Fields: `age:"child"`, `skin`, `hair` short|bun|long|plaits|bald, `hair_color`, `outfit` shirt|kurta|tshirt|saree|panche, `top`, `bottom`, `blouse`, `accent`, `hat` peta|cap, `hat_color`, `mustache`, `beard`, `glasses`, `bindi`, `scale`.
+- Vary place, camera and action between scenes. The first 2 seconds need movement or a surprise.
+
+**Any other style (paper cutout, whiteboard, pixel art, …): write `film.js`.**
+```js
+export async function create({job, film, W, H, loud}) { return { renderAt(t) { /* draw */ return canvas } } }
+```
+`renderAt` must depend on `t` alone: frames are made in parallel and out of order, so no clocks, no running state, no unseeded random. `loud(t)` is 0–1 speech loudness. Import helpers and `THREE` from `/kit/cartoon3d.js` (`rng`, `part`, `custom`, `PROPS`, `person`, `pose`, `makeRenderer`). Captions and titles are added for you from job.json, so keep y 68–80 % calm; an optional `film.json` can hold `{"captions":false,"scenes":[{"title":"…"}]}`. No downloads from the web.
+
+## Always
+- Original designs only: no known characters, logos, film or brand looks, and no real, recognisable people.
+- Religious places, flags, historical figures and communities are shown accurately and with respect.
+- No invented dates, numbers or names on screen. Kannada on screen must be spelled correctly.
