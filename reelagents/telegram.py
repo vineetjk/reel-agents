@@ -1,19 +1,39 @@
 """A small Telegram client that talks to one owner only."""
-import html, json
+import html, json, re, time
 from pathlib import Path
 import requests
 from . import core
 
 esc = lambda x: html.escape(str(x), quote=False)
+WAIT = (3, 8)  # seconds before trying a dropped call again
 
 
-def api(method, files=None, timeout=60, poll=None, **kw):
+def _reason(e, token=""):
+    """A short cause for a failed call, without the address (it holds the bot token)."""
+    text = str(e)
+    if "Caused by " in text: text = text.split("Caused by ", 1)[1].rstrip(")")
+    text = re.sub(r"<[^>]*?object at 0x[0-9a-f]+>:?\s*", "", text)
+    if token: text = text.replace(token, "…")
+    return f"{type(e).__name__}: {text.strip()[:160]}" if text.strip() else type(e).__name__
+
+
+def api(method, files=None, timeout=60, poll=None, tries=3, **kw):
+    """Calls the Bot API. A dropped connection is tried again (files are rewound), except for getUpdates, whose loop retries itself."""
     data = {k: json.dumps(v) if isinstance(v, (dict, list)) else v for k, v in kw.items() if v is not None}
     if poll: data["timeout"] = poll
-    try:
-        r = requests.post(f"https://api.telegram.org/bot{core.secrets()['telegram']}/{method}", data=data, files=files, timeout=timeout).json()
-    except requests.RequestException as e:
-        raise RuntimeError(f"Telegram {method}: {type(e).__name__}") from None  # the address holds the bot token: keep it out of logs
+    token = core.secrets()["telegram"]; tries = 1 if method == "getUpdates" else max(1, tries)
+    for n in range(tries):
+        for v in (files or {}).values():
+            f = v[1] if isinstance(v, tuple) else v
+            if hasattr(f, "seek"): f.seek(0)
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{token}/{method}", data=data, files=files, timeout=timeout).json()
+            break
+        except requests.ConnectionError as e:
+            if n + 1 < tries: time.sleep(WAIT[min(n, len(WAIT) - 1)]); continue
+            raise RuntimeError(f"Telegram {method}: {_reason(e, token)}") from None
+        except requests.RequestException as e:
+            raise RuntimeError(f"Telegram {method}: {_reason(e, token)}") from None  # the address holds the bot token: keep it out of logs
     if not r.get("ok"): raise RuntimeError(f"Telegram {method}: {r.get('description')}")
     return r["result"]
 
@@ -45,17 +65,20 @@ def photo(path, caption="", cid=None, buttons=None):
 
 
 def album(paths, caption="", cid=None):
-    """Up to 10 pictures in one message; more are sent in groups of 10."""
+    """Up to 10 pictures in one message; more are sent in groups of 10. If Telegram won't take a group, the pictures go one by one."""
     paths = list(paths)
     for g in range(0, len(paths), 10):
-        chunk = paths[g:g + 10]
-        if len(chunk) == 1: photo(chunk[0], caption if g == 0 else "", cid); continue
-        files = {f"p{i}": (Path(p).name, open(p, "rb")) for i, p in enumerate(chunk)}
+        chunk, cap = paths[g:g + 10], caption if g == 0 else ""
+        if len(chunk) == 1: photo(chunk[0], cap, cid); continue
+        files = {f"p{i}": (Path(p).name, open(p, "rb"), "image/jpeg") for i, p in enumerate(chunk)}
         try:
-            media = [{"type": "photo", "media": f"attach://p{i}", **({"caption": caption[:1024]} if i == 0 and g == 0 and caption else {})} for i in range(len(chunk))]
+            media = [{"type": "photo", "media": f"attach://p{i}", **({"caption": cap[:1024]} if i == 0 and cap else {})} for i in range(len(chunk))]
             api("sendMediaGroup", files=files, timeout=300, media=media, **_place(cid))
+        except RuntimeError as e:
+            core.log("telegram", f"{e}; sending the pictures one by one")
+            for i, p in enumerate(chunk): photo(p, cap if i == 0 else "", cid)
         finally:
-            for _, f in files.values(): f.close()
+            for _, f, _ in files.values(): f.close()
 
 
 def document(path, caption="", cid=None):
