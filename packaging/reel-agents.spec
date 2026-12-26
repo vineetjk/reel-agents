@@ -7,6 +7,7 @@ assert os.path.exists(os.path.join(root, "reelagents/webui/index.html")), "Build
 datas = [(os.path.join(root, "reelagents/webui"), "reelagents/webui"), (os.path.join(root, "config.example.yaml"), "."), (os.path.join(root, "channels"), "channels")]
 datas += [(os.path.join(root, "deploy", f), "deploy") for f in ("desktop.sh", "ROUTINE_PROMPT.txt", "cloud-setup.sh")]
 datas += [(os.path.join(root, "studio/kit/fonts"), "studio/kit/fonts")]  # lettering on the style pictures
+datas += [(os.path.join(root, "reelagents/house"), "reelagents/house")]  # pictures of the looks taken from finished reels
 datas += collect_data_files("tzdata")
 
 a = Analysis([os.path.join(SPECPATH, "entry.py")], pathex=[root], datas=datas, hiddenimports=collect_submodules("reelagents") + ["tzdata"],

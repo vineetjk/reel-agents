@@ -1,4 +1,4 @@
-"""The looks a video can have: 33 built in, plus the owner's own styles that Claude learned from their reference videos, pictures or links.
+"""The looks a video can have: 33 built in, 9 more taken from finished reels (with pictures from them), plus the owner's own styles that Claude learned from their reference videos, pictures or links.
 The guide text travels with the job, so Claude in the cloud knows what each one means. Each content type (devotional, history…) can have a style of its own."""
 import re, shutil, subprocess, time
 from pathlib import Path
@@ -41,6 +41,17 @@ STYLES = {  # id: (name on the button, how it should look)
  "counter": ("Minimal Counter Story", "an almost empty screen where one large number or word changes and tells the story"),
  "mindshort": ("Mind Short", "one surreal picture per thought, morphing into the next, calm dark background"),
 }
+HOUSE = {  # looks from finished reels; their pictures are in house/<id>/ and go to the cloud with every job, like the references of an own style
+ "painted": ("Painted Legend", "hand-painted 2D storybook in watercolour. Flat washes with soft paper grain, edges pooled darker in deep plum, warm light on one side of every shape. Rich gradient skies (indigo night, hot orange noon, gold sunrise) with wide sun rays behind the hero, floating gold sparks and petals. One large hero in the centre, simple rounded shapes, big expressive eyes, gold ornaments. Slow push-ins, hills and rivers in layers. Keep the grain light so faces and colours stay clean."),
+ "wheel": ("Turning World", "one painted world on a giant slowly turning wheel. The wheel fills the lower half: glowing hub, orange spokes, grassy teal rim. Houses, fields, temples, trees and small people stand upright on the rim and pass over the top as the story moves on; the camera stays still. Watercolour washes with plum edges, sky changing from starry indigo to pink and orange, big moon or sun behind. No cuts, and the last frame meets the first so it loops."),
+ "paper": ("Paper Story", "everything cut from thick coloured paper: visible paper grain, thin pale cut edges, soft drop shadows between the layers. Gentle Indian street colours: cream, teal, brick, mustard, dusty pink. Side view like a small stage: road in front, houses, hills and sun as separate layers sliding at different speeds. People have simple flat faces and jointed limbs. Change scenes by a paper leaf, bus or sheet crossing the whole screen. Never put a paper frame around the picture."),
+ "poster": ("Mysuru Poster", "an old Indian matchbox or trade poster come alive. Ornate double border in deep red, gold and teal with flower medallions in the corners and a ribbon banner on top, kept in every shot. Inside: sunburst rays, a pale round sun, one bold centred subject with symmetrical props, flat colour with fine engraved shading lines and slight print texture. Lettering is chunky cream with an offset shadow. Scenes change by one poster card sliding over the next."),
+ "sticker": ("Sticker Cutout", "flat 2D cartoon stickers. Every character and object has a thick off-white cut border and a small drop shadow, as if stuck on the page. Cheerful flat colours over simple backgrounds: sunburst, night sky, street, green board. Big round eyes, thick moustaches, objects with faces. Things pop in with a bounce, hang from strings or slide on a stick. Labels are white torn-paper strips with dark red words."),
+ "monument": ("Torn Paper 3D", "a small 3D model world with matte, faceted, paper-like surfaces and soft real shadows. Monuments, boards and animals are built from many simple blocks with accurate, countable detail. Muted sand, green, brick and cream, or deep red and black for danger. Low heroic camera, slow orbits, pieces assembling or flying apart. Titles sit on slightly tilted torn-paper labels in red, green or black with a thin gold line."),
+ "soft3d": ("Glossy 3D Toon", "soft, glossy 3D cartoon with round toy-like people, foods and things that have big white eyes, thick brows and small arms. Smooth plastic or doughy surfaces, coloured studio light, rim light and shallow background blur. Strong single-colour sets: blue room, purple boxing ring, teal sofa. Exaggerated faces, squash and stretch, quick comic timing, close-ups on reactions. Never use clay fingerprints."),
+ "stage": ("Oil Lamp Theatre", "a dark wooden folk stage with a scalloped arch and an amber cloth glowing from behind like oil-lamp light. Flat, richly patterned figures on thin rods, in deep red, black, gold and leaf green, with fine punched ornament. Burning brass lamps, floating embers, dark heads of the audience along the bottom. Figures turn, sway and dance to the drum; the cloth's colour changes with the mood. Ritual costumes are shown accurately and with respect."),
+ "creature": ("Fantasy 3D", "a glowing underground or underwater 3D world with vegetable and animal characters, never people. Rich film-like surfaces: ribs, scales, leaves, wet highlights. Huge shiny coloured eyes, wide mouths, crowns and marigold garlands. Teal light from behind, purple and pink accents, drifting specks, dark rocks framing the picture. Close and medium shots, strong faces, fast funny dialogue, a surprise in the last shot."),
+}
 OLD = {"cartoon 3d": "cartoon3d", "clay": "clay", "comic": "comic", "newspaper": "newspaper", "paper cutout": "cutout", "cutout": "cutout", "shadow puppet": "shadow", "stick figure": "stick", "low poly": "lowpoly", "x ray": "xray3d",
        "diorama": "diorama", "whiteboard": "whiteboard", "chalk": "chalkboard", "woodcut": "woodcut", "arcade": "arcade", "voxel": "voxel", "hand puppet": "handpuppet", "flat": "flat", "3d": "cartoon3d", "cartoon": "cartoon3d", "pixel": "pixel"}
 
@@ -72,8 +83,8 @@ def own(): return _load()["own"]
 
 
 def library():
-    """Every style in a fixed order: built-in first, then the owner's in the order they were made. id -> (name, guide)."""
-    return {**STYLES, **{k: (v["name"], v["guide"]) for k, v in sorted(own().items(), key=lambda x: x[1].get("made", 0))}}
+    """Every style in a fixed order: built-in first, then the looks from finished reels, then the owner's in the order they were made. id -> (name, guide)."""
+    return {**STYLES, **HOUSE, **{k: (v["name"], v["guide"]) for k, v in sorted(own().items(), key=lambda x: x[1].get("made", 0))}}
 
 
 def numbered(): return list(enumerate(library(), 1))
@@ -177,7 +188,9 @@ def delete_own(sid):
     d["own"].pop(sid); d["types"] = {k: v for k, v in d["types"].items() if v != sid}; _save(d); shutil.rmtree(_dir() / sid, ignore_errors=True)
 
 
-def refs(sid): return sorted((_dir() / sid).glob("ref-*.jpg")) if is_own(sid) else []
+def refs(sid):
+    folder = _dir() / sid if is_own(sid) else core.ROOT / "reelagents/house" / sid if sid in HOUSE else None
+    return sorted(folder.glob("ref-*.jpg")) if folder else []
 
 
 # ---- pictures ----

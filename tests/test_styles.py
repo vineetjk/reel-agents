@@ -14,13 +14,21 @@ def picture(path, color=(200, 120, 40)):
 def test_every_builtin_style_has_a_sample(env):
     for k in styles.STYLES:
         f = samples.sample(k); im = Image.open(f); assert im.size == (samples.W, samples.H), k
-    pages = styles.grid_pages(); assert len(pages) == 4 and all(p.exists() for p in pages)
+    pages = styles.grid_pages(); assert len(pages) == 5 and all(p.exists() for p in pages)
+
+
+def test_looks_from_our_reels(env):
+    lib = styles.library(); assert not set(styles.HOUSE) & set(styles.STYLES) and list(lib)[:33] == list(styles.STYLES)
+    for k, (n, g) in styles.HOUSE.items():
+        assert 3 <= len(styles.refs(k)) <= 4 and all(Image.open(p).size[1] > 1000 for p in styles.refs(k)), k
+        assert styles.find(f"2 in {n.lower()}") == k and styles.guide(k) == g and not styles.is_own(k) and styles.picture_kind(k) == "reference"
+    styles.set_type("devotional", "painted"); assert styles.for_kind("devotional") == "painted" and "painted: Painted Legend" in styles.menu()
 
 
 def test_own_style_and_content_types(env, tmp_path):
     sid = styles.save_own("Devotional", "warm golden glow, soft painted gods", [picture(tmp_path / "a.png"), picture(tmp_path / "b.png", (20, 20, 80))], ["devotional"])
     assert sid == "my_devotional" and len(styles.refs(sid)) == 2 and styles.name(sid) == "Devotional"
-    assert styles.find("devotional") == sid and styles.find("34") == sid and styles.find("2 in pixel art") == "pixel"
+    assert styles.find("devotional") == sid and styles.find("43") == sid and styles.find("2 in pixel art") == "pixel"
     assert styles.for_kind("devotional") == sid and "the owner's choice for devotional" in styles.menu() and "the owner's own style" in styles.menu()
     assert styles.preview(sid) == styles.refs(sid)[0] and styles.picture_kind(sid) == "reference" and styles.picture_kind("pixel") == "sample"
     # the same name again replaces it rather than adding a second
@@ -68,7 +76,7 @@ def test_learn_a_style_over_telegram(env, monkeypatch, tmp_path):
 def test_styles_command_sends_pictures(env, monkeypatch):
     _, sent = env; monkeypatch.setattr(bot, "background", lambda f, *a, cid=None: f(*a))
     bot.on_message({"text": "/styles", "chat": {}}); groups = [k for m, k in sent if m == "sendMediaGroup"]
-    assert len(groups) == 1 and len(groups[0]["media"]) == 4 and groups[0]["media"][0]["caption"]
+    assert len(groups) == 1 and len(groups[0]["media"]) == 5 and groups[0]["media"][0]["caption"]
     bot.on_message({"text": "/styles 29", "chat": {}}); assert sent[-2][0] == "sendPhoto" and "Pixel Art" in sent[-1][1]["text"] and "sample sketch" in sent[-1][1]["text"]
     bot.on_message({"text": "/types devotional 29", "chat": {}}); assert styles.for_kind("devotional") == "pixel"
     bot.on_message({"text": "/types", "chat": {}}); assert "29. Pixel Art" in sent[-1][1]["text"]
@@ -83,10 +91,13 @@ def test_job_takes_the_references(env, monkeypatch, tmp_path):
     c = core.channels()["kartoon_kannadiga"]; cloud.submit({"channel": c["id"], "id": 1, "rev": 1, "notes": "", "style": sid}, c, SCRIPT, [], 5, d)
     w = next(r.glob("work/*")); j = json.loads((w / "job.json").read_text())
     assert j["style_guide"] == "warm glow" and j["style_refs"] == ["style/ref-1.jpg", "style/ref-2.jpg"] and (w / "style/ref-2.jpg").exists()
+    cloud.submit({"channel": c["id"], "id": 2, "rev": 1, "notes": "", "style": "painted"}, c, SCRIPT, [], 5, d)  # a look from our reels brings its pictures too
+    w = next(r.glob("work/*-2-*")); j = json.loads((w / "job.json").read_text())
+    assert j["style"] == "painted" and "watercolour" in j["style_guide"] and len(j["style_refs"]) == 4 and all((w / p).exists() for p in j["style_refs"])
 
 
 def test_setup_page_styles_api(env, tmp_path):
-    out = admin.styles_get(); assert len(out["styles"]) == 33 and out["styles"][28]["name"] == "Pixel Art" and out["types"][0]["id"] == "devotional"
+    out = admin.styles_get(); assert len(out["styles"]) == 42 and out["styles"][28]["name"] == "Pixel Art" and out["types"][0]["id"] == "devotional"
     out = admin._styles_do(lambda: styles.set_type("devotional", "glow")); assert out["types"][0]["style"] == "glow"
 
 
