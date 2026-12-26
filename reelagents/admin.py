@@ -186,7 +186,7 @@ def start_agents():
         except Exception as e: core.log("start", repr(e))
     try: web.serve()
     except OSError as e: core.log("the upload page could not start:", e)
-    loop(own.watch, 5); loop(pipeline.work_once, 20); loop(pipeline.post_once, 30); loop(pipeline.daily, 1800)
+    loop(own.watch, 5); loop(bot.run_asks, 2); loop(pipeline.work_once, 20); loop(pipeline.post_once, 30); loop(pipeline.daily, 1800)
     threading.Thread(target=bot.listen, daemon=True, name="bot").start()
     core.log("agents are running"); return True
 
