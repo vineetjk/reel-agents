@@ -139,7 +139,8 @@ def cleanup(v):
 def check_video(f, duration, size):
     """The Pi's own check of what came back; returns a list of problems."""
     if not f.exists(): return ["no video came back"]
-    p = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(f)], capture_output=True, text=True).stdout or "{}")
+    try: p = core.probe(f)
+    except ValueError as e: return [str(e)]
     v = next((s for s in p.get("streams", []) if s["codec_type"] == "video"), None)
     bad = []
     if not v: return ["the file has no picture"]

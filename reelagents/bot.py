@@ -151,7 +151,10 @@ def do_ask(k, x):
 
 def set_voice(args):
     c = core.channels().get(args[0]) if len(args) == 3 else None
-    if not c or args[1] not in c["cast"]: return tg.say("Send it like this: /voice kartoon_kannadiga ajja VOICE_ID")
+    if not c or args[1] not in c["cast"]:
+        ex = next(iter(core.channels().values()), None)
+        return tg.say(f"Send it like this: /voice {ex['id'] if ex else 'page'} {next(iter(ex['cast']), 'character') if ex else 'character'} VOICE_ID"
+                      + (f"\nCharacters on {esc(c['name'])}: {', '.join(c['cast'])}" if c else ""))
     c["cast"][args[1]]["voice"] = args[2]; core.save_channel(c)
     q("UPDATE videos SET next_try=0 WHERE channel=? AND state='voice'", c["id"])
     tg.say(f"🎙 {esc(args[1])}'s voice is set.", c["id"])

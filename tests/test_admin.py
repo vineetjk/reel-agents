@@ -132,3 +132,16 @@ def test_being_made_screen_and_who_records_the_voice(site):
     assert site("POST", "/api/making/1/retry")[0] == 400  # already moving
     assert site("PUT", "/api/studio", {"voice_by": "pi"})[1]["voice_by"] == "pi"
     assert yaml.safe_load((core.DATA / "config.yaml").read_text())["voice"]["by"] == "pi"
+
+
+def test_characters_are_edited_on_the_page_form(site):
+    claim(site)
+    c = core.channels()["kartoon_kannadiga"]; look = c["cast"]["ajja"]
+    code, p = site("PUT", "/api/pages/kartoon_kannadiga", {**c, "cast": {"narrator": {"about": "calm storyteller", "voice": "v9"}, "ajja": {"about": "grandpa", "voice": ""}}, "topics": ["Forts", " ", "Food"]})
+    assert code == 200, p
+    saved = core.channels()["kartoon_kannadiga"]
+    assert list(saved["cast"]) == ["narrator", "ajja"] and "putti" not in saved["cast"] and saved["cast"]["narrator"]["voice"] == "v9"
+    assert saved["cast"]["ajja"]["outfit"] == look["outfit"] and saved["cast"]["ajja"]["about"] == "grandpa"  # a kept character keeps its look
+    assert saved["topics"] == ["Forts", "Food"]
+    assert site("PUT", "/api/pages/kartoon_kannadiga", {**c, "cast": {}})[0] == 400
+    assert site("PUT", "/api/pages/kartoon_kannadiga", {**c, "cast": {"Bad Name!": {}}})[0] == 400

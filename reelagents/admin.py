@@ -136,11 +136,22 @@ def _hint(tool):
     return f"sudo apt-get install -y {pkgs.get(tool, tool)}" if apt else f"Install {tool} with your system's package manager"
 
 
+def _starts(path):
+    """None when the program runs from here; otherwise what it said. A found program can still fail to start (wrong libraries)."""
+    try: r = subprocess.run([path, "-version"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e: return f"won't start: {e}"[:200]
+    if r.returncode == 0: return None
+    first = next((x.strip() for x in r.stderr.splitlines() if x.strip()), f"exit code {r.returncode}")
+    return f"won't start: {first}"[:200]
+
+
 def system_checks():
     out = []
     for t, why, need in (("ffmpeg", "checks and converts videos", True), ("ffprobe", "reads video details", True), ("git", "sends video jobs to Claude in the cloud", False),
                          ("ssh-keygen", "makes the deploy key for the jobs repo", False)):
-        p = core.find_tool(t); out.append({"id": t, "label": t, "why": why, "ok": bool(p), "required": need, "detail": p or "not found", "fix": None if p else _hint("ffmpeg" if t == "ffprobe" else t)})
+        p = core.find_tool(t); bad = _starts(p) if p and t in ("ffmpeg", "ffprobe") else None
+        out.append({"id": t, "label": t, "why": why, "ok": bool(p) and not bad, "required": need, "detail": bad or p or "not found",
+                    "fix": None if p and not bad else f"Run {t} -version in a terminal: if it fails there too, reinstall ffmpeg" if bad else _hint("ffmpeg" if t == "ffprobe" else t)})
     if sys.platform.startswith("linux"):
         miss = [t for t in ("Xtigervnc", "xdotool", "scrot") if not core.find_tool(t)]
         out.append({"id": "desktop", "label": "Claude's desktop", "why": "lets Claude Code see and use a screen on this machine", "ok": not miss, "required": False,
@@ -325,6 +336,18 @@ def _summary(c):
 def pages(): return [_summary(c) for c in core.channels().values()]
 
 
+def _cast(old, new):
+    """The characters as edited on the setup page: name, who they are and their voice. A character kept by name keeps its drawn look."""
+    if not isinstance(new, dict) or not new: raise Problem("A page needs at least one character, for example a narrator.")
+    out = {}
+    for k, v in new.items():
+        k = str(k).strip().lower()
+        if not re.fullmatch(r"[a-z0-9_]{1,30}", k): raise Problem(f"Character names are 1 to 30 of a–z, 0–9 and _ (got {k[:30]!r}).")
+        v = v if isinstance(v, dict) else {}
+        out[k] = {**(old.get(k) or {}), "about": str(v.get("about") or "").strip()[:200], "voice": str(v.get("voice") or "").strip()[:80]}
+    return out
+
+
 def page_put(cid, body):
     chans = core.channels()
     if cid not in chans: raise Problem("No such page.")
@@ -333,6 +356,9 @@ def page_put(cid, body):
         if k in body: c[k] = body[k]
     if "schedule" in body: c["schedule"] = {"days": list(body["schedule"].get("days") or []), "times": sorted(str(t) for t in body["schedule"].get("times") or [])}
     if "platforms" in body: c["platforms"] = {p: m for p, m in body["platforms"].items() if p in ("instagram", "facebook", "youtube")}
+    for k in ("topics", "avoid"):
+        if k in body: c[k] = [str(x).strip() for x in (body[k] or []) if str(x).strip()][:30]
+    if "cast" in body: c["cast"] = _cast(c.get("cast") or {}, body["cast"])
     if isinstance(c.get("hashtags"), str): c["hashtags"] = [h if h.startswith("#") else "#" + h for h in c["hashtags"].split()]
     for k in ("seconds", "queue_target"):
         if k in c and c[k] not in (None, ""): c[k] = int(c[k])
@@ -355,7 +381,8 @@ def page_new(body):
     if cid in core.channels(): raise Problem("A page with that id already exists.")
     tpl = next((core.ROOT / "channels").glob("*.yaml"), None)
     c = yaml.safe_load(tpl.read_text()) if tpl else {}
-    c.update(id=cid, name=name or cid, platforms={"instagram": "manual", "facebook": "off", "youtube": "manual"})
+    c.update(id=cid, name=name or cid, platforms={"instagram": "manual", "facebook": "off", "youtube": "manual"},
+             cast={"narrator": {"about": "warm off-screen storyteller, voice only, never drawn", "voice": ""}})  # the example page's characters are not copied
     try: core.save_channel(c)
     except ValueError as e: raise Problem(str(e)) from None
     return _summary(c)

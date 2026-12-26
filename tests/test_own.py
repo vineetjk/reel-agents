@@ -188,3 +188,14 @@ def test_only_one_task_and_files(env, monkeypatch, tmp_path):
     monkeypatch.setattr(tg, "download", lambda i, d: d.write_bytes(b"x")); bot.on_file({}, {"file_id": "1"}, "../../a b.pdf", "application/pdf")
     assert [f.name for f in (tmp_path / "ws/from-telegram").iterdir()] == ["_.._a_b.pdf"]
     monkeypatch.setattr(web, "link", lambda k: "LINK"); bot.on_file({}, {"file_id": "1", "file_size": 30_000_000}, "a.mp4", "video/mp4"); assert "LINK" in sent[-1][1]["text"]
+
+
+def test_programs_get_the_machines_own_libraries():
+    """The installed Linux app's starter sets LD_LIBRARY_PATH to its own libraries; ffmpeg and the rest must not inherit that."""
+    assert core.system_env({"LD_LIBRARY_PATH": "/app/_internal", "LD_LIBRARY_PATH_ORIG": "/usr/lib/extra", "A": "1"}) == {"LD_LIBRARY_PATH": "/usr/lib/extra", "A": "1"}
+    assert core.system_env({"LD_LIBRARY_PATH": "/app/_internal", "A": "1"}) == {"A": "1"}
+
+
+def test_an_unreadable_file_says_why(tmp_path):
+    f = tmp_path / "clip.mov"; f.write_bytes(b"not a video at all" * 100)
+    with pytest.raises(ValueError, match="ffprobe couldn't read clip.mov: .*Invalid data"): own.prepare(f, tmp_path / "out.mp4")

@@ -85,7 +85,7 @@ Ideas, scripts and posting run on your machine (Claude Code with your plan); the
 
 **Following a video.** Each video gets one Telegram message that changes as it moves: script, voice, drawing, your OK, ready, posted, with the link to Claude's run in the cloud and the error if a step fails. `/video 12` brings it back to the bottom of the chat. The setup page shows the same under **Being made**, with **Try again**, which picks up at the step that stopped and keeps the script and every voice line already made.
 
-**Voices:** send the bot `/voices`, then for example `/voice kartoon_kannadiga ajja VOICE_ID`.
+**Characters and voices:** set each page's characters on the setup page under **Pages › Characters**, then send the bot `/voices` and, for example, `/voice kartoon_kannadiga narrator VOICE_ID`.
 
 From here on, everything happens in Telegram.
 

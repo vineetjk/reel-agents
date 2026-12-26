@@ -40,7 +40,7 @@ Only when `job.json` → `voice.by` is `cloud`. Use the ElevenLabs connector; no
 ```
 - 1 unit is about 1 m, y=0 is the ground, the camera looks from +z. Adults are about 2 m tall. Keep people within x ±0.8. Table top is y 0.83 × its scale.
 - Whatever the narration is about must be **on screen**. If no prop fits, model it with `custom` (8–40 parts makes a good object).
-- Cast looks live in `job.channel.cast`; `film.cast` adds one-off people. Fields: `age:"child"`, `skin`, `hair` short|bun|long|plaits|bald, `hair_color`, `outfit` shirt|kurta|tshirt|saree|panche, `top`, `bottom`, `blouse`, `accent`, `hat` peta|cap, `hat_color`, `mustache`, `beard`, `glasses`, `bindi`, `scale`.
+- Cast looks live in `job.channel.cast`; `film.cast` adds one-off people. A cast member whose `about` says voice only or never drawn is an off-screen narrator: never draw them; while they speak, show what the story is about (`speaker` can name someone on screen or be left out). Fields: `age:"child"`, `skin`, `hair` short|bun|long|plaits|bald, `hair_color`, `outfit` shirt|kurta|tshirt|saree|panche, `top`, `bottom`, `blouse`, `accent`, `hat` peta|cap, `hat_color`, `mustache`, `beard`, `glasses`, `bindi`, `scale`.
 - Vary place, camera and action between scenes. The first 2 seconds need movement or a surprise.
 
 **Any other `style`: write `film.js`.** The owner picked this look, so follow `style_guide` closely: someone who sees one still should be able to name the style.

@@ -52,11 +52,13 @@ export type StyleLibrary = { styles: StyleInfo[]; types: ContentType[] }
 export type Check = { id: string; label: string; why: string; ok: boolean; required: boolean; detail: string; fix: string | null }
 export type Platform = "instagram" | "facebook" | "youtube"
 export type Mode = "api" | "manual" | "off"
+export type CastMember = { about?: string; voice?: string; [look: string]: unknown }
 export type Page = {
   id: string; name: string; theme: string; audience?: string; language: string; language_code?: string; tone?: string; style?: string
   seconds?: number; hashtags?: string[]; footer?: string; ai_label?: boolean; made_for_kids?: boolean; paused?: boolean; queue_target?: number
   schedule: { days: string[]; times: string[] }
   platforms: Partial<Record<Platform, Mode>>
+  cast: Record<string, CastMember>; topics?: string[]; avoid?: string[]
   problems: string[]; accounts: Record<Platform, string | null>; yaml: string
 }
 export type Settings = Record<string, string | number | boolean | string[]>

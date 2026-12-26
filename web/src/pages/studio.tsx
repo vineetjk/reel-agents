@@ -79,7 +79,7 @@ export function StudioPage({ refresh }: { refresh: () => void }) {
         <CardContent className="grid gap-5">
           <Steps>
             <li>At <Ext href="https://claude.ai/code/routines">claude.ai/code/routines</Ext> create a scheduled task. Prompt: the text of <code className="text-foreground">deploy/ROUTINE_PROMPT.txt</code>. Repository: the jobs repo only. Connectors: add ElevenLabs, so Claude can record the voice. If the routine's network is limited, it must be able to download from ElevenLabs.</li>
-            <li>Environment: a new one, with <code className="text-foreground">deploy/cloud-setup.sh</code> as its setup script. Remove all connectors.</li>
+            <li>Environment: a new one, with <code className="text-foreground">deploy/cloud-setup.sh</code> as its setup script. Keep the ElevenLabs connector and remove the others; the job needs no other app.</li>
             <li>Trigger: API, with no schedule. Copy the Fire URL and token (the token is shown once).</li>
           </Steps>
           <form onSubmit={e => { e.preventDefault(); put("cloud", { cloud_url: f.cloud_url, cloud_token: f.cloud_token }, "Cloud link saved.") }} className="grid gap-4">

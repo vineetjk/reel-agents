@@ -198,7 +198,7 @@ def note_made(style, video):
     """Keeps a still from a finished video, so the style's tile shows a real result from now on."""
     if style not in library() or not Path(video).exists(): return
     try:
-        dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(video)], capture_output=True, text=True, timeout=60).stdout or 0)
+        dur = float(core.probe(video, timeout=60)["format"].get("duration") or 0)
         f = _dir() / style / "made.jpg"; f.parent.mkdir(parents=True, exist_ok=True); tmp = f.with_suffix(".tmp.jpg")
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{dur * 0.4:.2f}", "-i", str(video), "-frames:v", "1", "-vf", "scale=540:-2", "-q:v", "3", str(tmp)], check=True, timeout=120)
         tmp.replace(f)
