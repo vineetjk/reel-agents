@@ -1,4 +1,13 @@
-"""python -m reelagents setup | connect <page> meta|youtube | doctor | test-cloud | run"""
+"""reel-agents <command>
+
+  serve            the setup page, and the agents once Telegram is paired (what the service runs)
+  setup-url        print the setup page's address (with the one-time code on first use)
+  service install  start on boot (systemd on Linux, launchd on macOS); also: uninstall, status
+  doctor           say what still needs fixing
+  test-cloud       send one tiny real job to Claude in the cloud
+  version
+
+Older terminal commands still work: setup, connect <page> meta|youtube, run (same as serve)."""
 import getpass, json, secrets as rnd, shutil, subprocess, sys, threading, time
 from urllib.parse import parse_qs, urlencode, urlparse
 import requests
@@ -105,25 +114,22 @@ def loop(f, every):
 
 
 def run():
-    from . import assistant, bot, own, pipeline, web
-    if not {"telegram", "owner"} <= set(core.secrets()): sys.exit("Run setup first: python -m reelagents setup")
-    import fcntl
-    lock = open(core.DATA / "run.lock", "w")
-    try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError: sys.exit("The agents are already running.")
-    for f in (pipeline.recover, assistant.recover, bot.menu):
-        try: f()
-        except Exception as e: core.log("start", repr(e))
-    try: web.serve()
-    except OSError as e: core.log("the upload page could not start:", e)
-    loop(own.watch, 5)
-    loop(pipeline.work_once, 20); loop(pipeline.post_once, 30); loop(pipeline.daily, 1800)
-    core.log("agents are running"); bot.listen()
+    from . import admin
+    admin.serve()
 
 
-if __name__ == "__main__":
-    a = sys.argv[1:] or ["help"]
-    cmds = {"setup": setup, "doctor": doctor, "test-cloud": test_cloud, "run": run}
+def main(a=None):
+    a = (sys.argv[1:] if a is None else a) or ["help"]
+    from . import __version__, admin, service
+    cmds = {"setup": setup, "doctor": doctor, "test-cloud": test_cloud, "run": run, "serve": run, "setup-url": lambda: print(admin.setup_url()),
+            "version": lambda: print(__version__), "--version": lambda: print(__version__)}
     if a[0] == "connect" and len(a) == 3: connect(a[1], a[2])
+    elif a[0] == "service" and len(a) == 2 and a[1] in ("install", "uninstall", "status"): getattr(service, a[1])()
+    elif a[0] == "desktop-mcp":
+        from . import desktop
+        desktop.main()
     elif a[0] in cmds: cmds[a[0]]()
     else: print(__doc__)
+
+
+if __name__ == "__main__": main()

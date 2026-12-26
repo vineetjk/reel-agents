@@ -14,6 +14,12 @@ approve_script: false      # true = also ask you to approve each script before i
 quiet_hours: ["22:30", "07:30"]   # no idea messages in this window
 keep_days: 30              # posted videos are deleted from the Pi after this
 upload_port: 8088          # the page for big videos, on your home network only
+setup_port: 8090           # the setup page (reel-agents serve)
+studio:                    # only for making videos: the private repo that carries jobs to Claude in the cloud
+  repo: ""                 # e.g. git@github.com:you/reel-agents.git (empty = the repo this checkout came from)
+  branch: main
+  git_name: ""             # author of job commits
+  git_email: ""
 assistant:                 # Claude Code working on the Pi itself
   model: sonnet
   workspace: ~/claude-workspace   # the folder it may change without asking

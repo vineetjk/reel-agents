@@ -1,5 +1,5 @@
 """Hands render jobs to Claude in the cloud: files travel through your private GitHub repo, the start signal through the scheduled task's API trigger."""
-import json, re, shutil, subprocess
+import json, os, re, shutil, subprocess
 import requests
 from . import core, styles
 
@@ -8,19 +8,44 @@ class Wait(Exception):
     """The cloud cannot take a job right now."""
 
 
+KEY = lambda: core.DATA / "deploy_key"  # made by the setup page; its .pub half goes into the repo's Deploy keys
+
+
+def git_env():
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    if KEY().exists():
+        known = core.DATA / "known_hosts"
+        env["GIT_SSH_COMMAND"] = f'ssh -i "{KEY()}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="{known}"'
+    return env
+
+
 def git(*a, cwd=None, binary=False):
-    r = subprocess.run(["git", *map(str, a)], cwd=cwd or repo(), capture_output=True, timeout=600)
+    r = subprocess.run(["git", *map(str, a)], cwd=cwd or repo(), capture_output=True, timeout=600, env=git_env())
     if r.returncode: raise RuntimeError(f"git {a[0]}: " + r.stderr.decode(errors="replace")[-300:])
     return r.stdout if binary else r.stdout.decode()
 
 
+def settings():
+    """Where jobs go: the setup page's choice, or (in a git checkout) the repo the code came from."""
+    s = dict(core.config().get("studio") or {})
+    if not s.get("repo") and (core.ROOT / ".git").exists():
+        try:
+            s["repo"] = git("remote", "get-url", "origin", cwd=core.ROOT).strip()
+            s["branch"] = s.get("branch") or git("rev-parse", "--abbrev-ref", "HEAD", cwd=core.ROOT).strip()
+            for k in ("name", "email"): s[f"git_{k}"] = s.get(f"git_{k}") or git("config", f"user.{k}", cwd=core.ROOT).strip()
+        except RuntimeError: pass
+    if not s.get("repo"): raise RuntimeError("the jobs repository is not set yet (setup page > Video studio)")
+    return {"branch": "main", **{k: v for k, v in s.items() if v}}
+
+
 def repo():
-    d = core.DATA / "gitwork"
+    d, s = core.DATA / "gitwork", settings()
+    if (d / ".git").exists() and git("remote", "get-url", "origin", cwd=d).strip() != s["repo"]: shutil.rmtree(d)  # the repo was changed in the setup page
     if not (d / ".git").exists():
-        url = git("remote", "get-url", "origin", cwd=core.ROOT).strip()
-        subprocess.run(["git", "clone", "-q", "--depth", "1", url, str(d)], check=True, timeout=600)
-        for k in ("user.name", "user.email"):
-            git("config", k, git("config", k, cwd=core.ROOT).strip(), cwd=d)
+        r = subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", s["branch"], s["repo"], str(d)], capture_output=True, timeout=600, env=git_env())
+        if r.returncode: shutil.rmtree(d, ignore_errors=True); raise RuntimeError("git clone: " + r.stderr.decode(errors="replace")[-300:])
+    for k in ("name", "email"):
+        if s.get(f"git_{k}"): git("config", f"user.{k}", s[f"git_{k}"], cwd=d)
     return d
 
 
@@ -30,7 +55,7 @@ def job_id(v):
 
 def submit(v, c, script, scenes, duration, d):
     jid, cfg, r = job_id(v), core.config(), repo()
-    base = git("rev-parse", "--abbrev-ref", "HEAD", cwd=core.ROOT).strip()  # the version the Pi runs, so both sides follow the same rules
+    base = settings()["branch"]  # the branch whose CLAUDE.md and studio/ the cloud follows
     git("fetch", "-q", "--depth", "1", "origin", base); git("checkout", "-q", "-f", "-B", f"job/{jid}", "FETCH_HEAD"); git("clean", "-fdq")
     w = r / "work" / jid; shutil.rmtree(w, ignore_errors=True); w.mkdir(parents=True)
     job = {"id": jid, "title": script["title"], "size": {"width": cfg["video"]["width"], "height": cfg["video"]["height"]}, "fps": cfg["video"]["fps"], "duration": duration,

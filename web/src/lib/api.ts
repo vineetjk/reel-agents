@@ -1,0 +1,55 @@
+export class ApiError extends Error {
+  status: number
+  constructor(message: string, status: number) { super(message); this.status = status }
+}
+
+let onSignedOut: () => void = () => {}
+export function whenSignedOut(f: () => void) { onSignedOut = f }
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const init: RequestInit = { method, credentials: "same-origin", headers: { Accept: "application/json" } }
+  if (method !== "GET") {
+    init.headers = { ...init.headers, "Content-Type": "application/json", "X-Reel": "1" }
+    init.body = JSON.stringify(body ?? {})
+  }
+  let r: Response
+  try { r = await fetch(path, init) } catch { throw new ApiError("Can't reach the machine. Is reel-agents still running?", 0) }
+  const data = await r.json().catch(() => ({}))
+  if (r.status === 401 && !path.startsWith("/api/auth")) onSignedOut()
+  if (!r.ok) throw new ApiError(data.error || `Request failed (${r.status})`, r.status)
+  return data as T
+}
+
+export const api = {
+  get: <T,>(p: string) => call<T>("GET", p),
+  post: <T,>(p: string, b?: unknown) => call<T>("POST", p, b),
+  put: <T,>(p: string, b?: unknown) => call<T>("PUT", p, b),
+  del: <T,>(p: string) => call<T>("DELETE", p),
+}
+
+export type Step = { id: string; title: string; done: boolean; optional: boolean }
+export type ClaudeState = { installed: boolean; version: string | null; signed_in: boolean; token_saved?: boolean; method: string | null; last_test?: { ok: boolean; message: string; at: number } | null }
+export type Overview = {
+  version: string
+  system: { os: string; arch: string; frozen: boolean }
+  data_dir: string
+  addresses: string[]
+  agents: { running: boolean; since: number | null }
+  steps: Step[]
+  claude: ClaudeState
+  connections: Record<string, Record<"instagram" | "facebook" | "youtube", boolean>>
+  bot: string | null
+  owner: string | null
+}
+export type Check = { id: string; label: string; why: string; ok: boolean; required: boolean; detail: string; fix: string | null }
+export type Platform = "instagram" | "facebook" | "youtube"
+export type Mode = "api" | "manual" | "off"
+export type Page = {
+  id: string; name: string; theme: string; audience?: string; language: string; language_code?: string; tone?: string; style?: string
+  seconds?: number; hashtags?: string[]; footer?: string; ai_label?: boolean; made_for_kids?: boolean; paused?: boolean; queue_target?: number
+  schedule: { days: string[]; times: string[] }
+  platforms: Partial<Record<Platform, Mode>>
+  problems: string[]; accounts: Record<Platform, string | null>; yaml: string
+}
+export type Settings = Record<string, string | number | boolean | string[]>
+export type Studio = { elevenlabs: boolean; cloud_url: string; cloud_token: boolean; repo: string; branch: string; git_name: string; git_email: string; deploy_key: string | null; ready: boolean }

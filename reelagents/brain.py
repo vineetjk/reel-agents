@@ -16,11 +16,11 @@ def ask(prompt, schema, web=False):
     cfg = core.config()["claude"]
     work = core.DATA / "claude"; work.mkdir(parents=True, exist_ok=True)
     tools = "WebSearch,WebFetch" if web else ""
-    cmd = ["claude", "-p", "--output-format", "json", "--model", cfg["model"], "--tools", tools, "--strict-mcp-config", "--setting-sources", "",
+    cmd = [core.claude_bin(), "-p", "--output-format", "json", "--model", cfg["model"], "--tools", tools, "--strict-mcp-config", "--setting-sources", "",
            "--no-session-persistence", "--json-schema", json.dumps(schema), "--system-prompt", RULES]
     if web: cmd += ["--allowedTools", tools]
     try:
-        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=cfg["timeout_s"], cwd=work)
+        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=cfg["timeout_s"], cwd=work, env=core.claude_env())
     except subprocess.TimeoutExpired:
         raise Busy("Claude took too long")
     except FileNotFoundError:

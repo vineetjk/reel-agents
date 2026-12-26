@@ -1,6 +1,6 @@
 # Reel agents
 
-Your Raspberry Pi, run from Telegram. It does three things:
+Your Raspberry Pi, Mac or Linux box, run from Telegram. It does three things:
 
 1. **Schedules your own videos** for Instagram, YouTube and Facebook.
 2. **Gives you Claude Code on the Pi**, with a shell and a desktop it can see, click and type on.
@@ -12,27 +12,34 @@ Your Raspberry Pi, run from Telegram. It does three things:
 
 Nothing is posted or made until you press a button.
 
-## Set up (parts 1 and 2)
-You need a Raspberry Pi 4 or 5 with 64-bit Raspberry Pi OS and a paid Claude plan with Claude Code.
+## Install
+Works on a Mac (Apple silicon or Intel), a Raspberry Pi 4 or 5 with 64-bit Raspberry Pi OS, and Ubuntu or Debian (x64 or arm64). You also need a paid Claude plan.
 
-**1. Get the code and install.** This repo is private, so the Pi needs access: run `ssh-keygen -t ed25519`, then add the `.pub` file under the repo's Settings > Deploy keys (tick write access if you want part 3).
+**1. Install** (in a terminal on that machine, as your normal user):
 
-    git clone git@github.com:vineetjk/reel-agents.git && cd reel-agents
-    bash deploy/install.sh
+    curl -fsSL https://github.com/vineetjk/reel-agents/releases/latest/download/install.sh | bash
 
-**2. Sign in to Claude on the Pi:** run `claude`, choose your Claude plan, finish the sign-in, then `/exit`.
+While this repo is private, GitHub needs to know it's you. Either make a fine-grained token with read access to this repo's contents and run `GITHUB_TOKEN=github_pat_… bash install.sh`, or download `install.sh` and the file for your machine from the Releases page and run `bash install.sh --file reel-agents-linux-arm64.tar.gz`.
 
-**3. Telegram:** message @BotFather, send `/newbot`, keep the token. Then:
+The installer adds ffmpeg and git (and, on Linux, a small virtual screen for Claude), installs Claude Code if it's missing, puts the app in `~/.reel-agents`, starts it now and on every boot (systemd on Linux, launchd on macOS), and prints the setup page's address.
 
-    source .venv/bin/activate
-    python -m reelagents setup     # press Enter to skip the two studio questions
-    python -m reelagents doctor    # says what still needs fixing
+**2. Open the setup page** at the address it printed, from this machine or any phone or computer on the same Wi-Fi. The first address holds a one-time setup code; you choose a password there. Lost it? `reel-agents setup-url` prints it again.
 
-**4. Start, now and after every reboot:** `sudo systemctl enable --now reel-agents`. Logs: `journalctl -u reel-agents -f`
+**3. Follow the checklist.** Each step has its own screen with instructions:
+- **This machine:** checks ffmpeg, git and the rest, and gives the command for anything missing.
+- **Claude Code:** paste a token from `claude setup-token` (best on a Pi), or sign in on the machine with `claude auth login`. *Test Claude* checks it.
+- **Telegram:** make a bot with @BotFather, paste its token, then send the bot the pairing code shown. The agents start by themselves once it's paired.
+- **Pages:** name, theme, language, posting days and times, and which platforms post automatically. *Advanced* edits the whole profile, cast included.
+- **Connections:** Instagram and Facebook through a Meta app, YouTube through a Google app (both explained on the screen).
+- **Video studio** (optional, only for having videos made): ElevenLabs key, the jobs repo with a deploy key made for you, and Claude in the cloud.
 
-**5. Connect Instagram and YouTube:** see "Connect the pages" below.
+From then on you run everything from Telegram. The setup page is only for changes.
 
-To update later: `git pull && bash deploy/install.sh`
+Useful commands: `reel-agents service status`, `reel-agents doctor`, `reel-agents test-cloud`. Logs: `journalctl -u reel-agents -f` (Linux) or `~/Library/Logs/reel-agents.log` (macOS). To update, run the installer again; your settings stay. To remove: `reel-agents service uninstall`, then delete `~/.reel-agents`.
+
+**From source instead** (for working on the code): `git clone`, then `bash deploy/install.sh`. It needs Node 20.19+ to build the setup page.
+
+**Builds:** `.github/workflows/build.yml` tests every push and pull request and builds the app for `macos-arm64`, `macos-x64`, `linux-arm64` and `linux-x64` with PyInstaller (Linux builds use glibc 2.31, so Raspberry Pi OS 11+, Ubuntu 20.04+ and Debian 11+). Each run keeps the builds as artifacts. Pushing a tag such as `v0.3.0` (matching `reelagents/__init__.py`) publishes them as a release. The Mac builds aren't code-signed: the installer clears the download flag, but a file opened from a browser download needs right-click › Open the first time.
 
 ## Schedule your own videos
 Send the video to the bot with a line such as *Mysuru Dasara facts, tomorrow 7pm, Instagram and YouTube*. You get a card with the time, page, platforms and caption: **Schedule it**, **Change**, **AI label**, or **Drop**.
@@ -54,25 +61,10 @@ Send the video to the bot with a line such as *Mysuru Dasara facts, tomorrow 7pm
 - **Why a separate desktop:** Claude Code's built-in computer use works only on macOS, so this project has its own (`reelagents/desktop.py`). It needs no monitor and leaves the Pi's normal screen alone.
 - It uses your Claude plan's limits. Settings are under `assistant:` in `data/config.yaml`.
 
-## Part 3, optional: make videos too
-Text agents, voice and posting run on the Pi; all video work happens in Claude's cloud. You also need an ElevenLabs plan that allows commercial use.
+## Making videos too (optional)
+Text agents, voice and posting run on your machine; all video work happens in Claude's cloud. You need an ElevenLabs plan that allows commercial use. Set it up on the setup page under **Video studio**: the ElevenLabs key, the private jobs repo (with the deploy key the page makes for you, added with write access), and the scheduled task at claude.ai/code/routines (prompt from `deploy/ROUTINE_PROMPT.txt`, setup script `deploy/cloud-setup.sh`, no connectors, API trigger). Then run `reel-agents test-cloud` once.
 
-**1. Pushing:** the Pi sends jobs through this private repo, so its deploy key needs write access. Set your name for the commits: `git config --global user.name "Your Name"` and `git config --global user.email you@example.com`.
-
-**2. Claude in the cloud.** At claude.ai/code/routines create a scheduled task:
-- Prompt: paste `deploy/ROUTINE_PROMPT.txt`. Repository: your `reel-agents` repo only.
-- Environment: make a new one, paste `deploy/cloud-setup.sh` as the setup script, and leave network access at its default level.
-- Connectors: remove all of them; it needs none.
-- Trigger: API. Copy the Fire URL and token (shown once). Add no schedule.
-
-**3. Connect** (in the project folder, with `.venv` active):
-
-    python -m reelagents setup        # now fill in ElevenLabs and the Fire URL
-    python -m reelagents doctor
-    python -m reelagents test-cloud   # sends one tiny real job to Claude and waits for the video
-    sudo systemctl restart reel-agents
-
-**4. Voices:** send the bot `/voices`, then for example `/voice kartoon_kannadiga ajja VOICE_ID`.
+**Voices:** send the bot `/voices`, then for example `/voice kartoon_kannadiga ajja VOICE_ID`.
 
 From here on, everything happens in Telegram.
 
@@ -86,22 +78,18 @@ From here on, everything happens in Telegram.
 6. It is posted at that time, and you get the link.
 
 ## Connect the pages (for automatic posting)
-Until a page is connected, the bot sends you each video and its caption at posting time so you can post it by hand.
-
-**Instagram + Facebook:** make Instagram a professional account and link it to your Facebook Page. At developers.facebook.com create a Business app, add Facebook Login for Business, and switch the app to Live. In Graph API Explorer create a user token with `pages_show_list, pages_read_engagement, pages_manage_posts, instagram_basic, instagram_content_publish, instagram_manage_insights` (plus `ads_read, ads_management` if your Page role comes from Business Manager). Then: `python -m reelagents connect kartoon_kannadiga meta`
-
-**YouTube:** in Google Cloud, enable YouTube Data API v3, create an OAuth client of type *Desktop app*, and set the consent screen to *In production* (in Testing, the sign-in expires after a week). Then: `python -m reelagents connect kartoon_kannadiga youtube`. Google locks API uploads as private until it has audited your project, so the page starts as `youtube: manual`: at posting time the bot sends you the video and caption to post by hand. Request the audit, and after it passes tell the bot "post to YouTube automatically".
+Until a page is connected, the bot sends you each video and its caption at posting time so you can post it by hand. Connect them on the setup page under **Connections**. Google locks API uploads as private until it has audited your project, so YouTube starts as "send to me": request the audit, and after it passes switch YouTube to automatic on the Pages screen. The terminal commands `reel-agents connect <page> meta|youtube` still work too.
 
 ## Everyday use
 Write normally: *make one about Channapatna toys*, *post at 8pm instead*, *use paper cutout style*, *start a new page about space facts in English*. Changes to a page are shown to you before they are saved.
 Commands: `/make /styles /upload /edit /claude /stop /new /screen /ideas /queue /status /post 12 /pause /resume /voices /voice /here`. `/here` in a Telegram group with Topics turned on (make the bot an admin) gives every page its own topic.
 
 ## Good to know
-- Page settings are in `data/channels/`, general settings in `data/config.yaml`, keys in `data/secrets.json` (readable by you only, never sent to GitHub or the cloud). Back up `data/`.
-- Use your own music by putting mp3 files in `data/music/<page id>/`.
+- Everything is in the data folder: `~/.local/share/reel-agents` on Linux, `~/Library/Application Support/reel-agents` on macOS, `data/` in a source checkout. Page settings are in `channels/`, general settings in `config.yaml`, keys in `secrets.json` (readable by you only, never sent to GitHub or the cloud or back to the browser). Back it up.\n- The setup page listens on your home network (port 8090). It needs your password, but it is plain HTTP, so don't forward that port to the internet.
+- Use your own music by putting mp3 files in `music/<page id>/` inside the data folder.
 - If Claude's plan limit is reached, work pauses and is retried every 30 minutes; posting of ready videos continues.
 - If the power fails during a post, the bot asks you whether it went out instead of posting twice.
 - `made_for_kids` is a legal declaration to YouTube. Check it for each page.
-- Tests: `pip install pytest && npm ci --prefix studio && python -m pytest tests` (they need Chrome; run them on a PC). The desktop and Claude Code tests are skipped where those programs are missing.
+- Tests: `pip install pytest && npm ci --prefix studio && python -m pytest tests` (they need Chrome; set `CHROME_PATH` if it isn't at /usr/bin/google-chrome). The setup page: `npm ci --prefix web && npm run dev --prefix web` while `python -m reelagents serve` runs. The desktop and Claude Code tests are skipped where those programs are missing.
 
 Licences: three.js (MIT) and Baloo Tamma 2 (SIL OFL) are included in `studio/kit`.

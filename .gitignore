@@ -8,3 +8,8 @@ jobs/
 *.pyc
 .pytest_cache/
 secrets.json
+reelagents/webui/
+web/node_modules/
+dist/
+build/
+*.tsbuildinfo

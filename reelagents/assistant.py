@@ -25,8 +25,9 @@ def display(): return core.config()["assistant"]["display"]
 
 def command(task, session):
     cfg = core.config()["assistant"]
-    mcp = {"mcpServers": {"pi": {"command": sys.executable, "args": ["-m", "reelagents.desktop"], "env": {"REEL_DATA": str(core.DATA), "REEL_TASK": task, "PYTHONPATH": str(core.ROOT)}}}}
-    return ["claude", "-p", "--output-format", "stream-json", "--verbose", "--model", cfg["model"], "--setting-sources", "user", "--strict-mcp-config", "--mcp-config", json.dumps(mcp),
+    me = core.self_cmd("desktop-mcp")
+    mcp = {"mcpServers": {"pi": {"command": me[0], "args": me[1:], "env": {"REEL_DATA": str(core.DATA), "REEL_TASK": task, "PYTHONPATH": str(core.ROOT), "PYINSTALLER_RESET_ENVIRONMENT": "1"}}}}
+    return [core.claude_bin(), "-p", "--output-format", "stream-json", "--verbose", "--model", cfg["model"], "--setting-sources", "user", "--strict-mcp-config", "--mcp-config", json.dumps(mcp),
             "--permission-mode", "acceptEdits", "--permission-prompt-tool", "mcp__pi__approve", "--allowedTools", ",".join(FREE),
             "--disallowedTools", f"AskUserQuestion,Read(/{core.SECRETS}),Edit(/{core.SECRETS})", "--append-system-prompt", GUIDE] + (["--resume", session] if session else [])
 
@@ -60,7 +61,7 @@ def work(text, session):
     """One `claude -p` run. Returns {"answers": [...], "error": None or text}."""
     cfg, answers, error, steps, shown = core.config()["assistant"], [], None, [], 0.0
     msg = tg.say("🤖 Working… (/stop to end it)")
-    env = {**os.environ, "DISPLAY": display(), "MCP_TOOL_TIMEOUT": "1800000"}
+    env = {**core.claude_env(), "DISPLAY": display(), "MCP_TOOL_TIMEOUT": "1800000"}
     errf = open(core.DATA / "assistant.err", "w+")
     p = subprocess.Popen(command(_now["task"], session), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errf, text=True, cwd=workspace(), env=env, start_new_session=True)
     _now["proc"] = p; late = threading.Timer(cfg["timeout_min"] * 60, stop, kwargs={"quiet": True}); late.daemon = True; late.start(); finished = False

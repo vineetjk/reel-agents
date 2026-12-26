@@ -1,13 +1,24 @@
 """Paths, settings and the database."""
-import json, os, re, sqlite3, threading, time
+import collections, json, os, platform, re, shutil, sqlite3, sys, threading, time
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import yaml
 
-ROOT = Path(__file__).resolve().parent.parent
-DATA = Path(os.environ.get("REEL_DATA", ROOT / "data"))
+FROZEN = getattr(sys, "frozen", False)  # True inside the installed app built by PyInstaller
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))  # bundled files: config.example.yaml, channels/, deploy/, webui
+
+
+def _data_home():
+    """A git checkout keeps its data next to the code; the installed app uses the usual per-user folder."""
+    if not FROZEN: return ROOT / "data"
+    if sys.platform == "darwin": return Path.home() / "Library/Application Support/reel-agents"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "reel-agents"
+
+
+DATA = Path(os.environ.get("REEL_DATA") or _data_home())
 SECRETS = DATA / "secrets.json"
+_logs = collections.deque(maxlen=400)
 CHANNEL_KEYS = {"id", "name", "theme", "topics", "avoid", "audience", "language", "language_code", "tone", "style", "accent", "cast",
                 "music", "seconds", "schedule", "queue_target", "queue_low", "voice_chars_per_month", "hashtags", "footer", "ai_label",
                 "youtube_synthetic", "made_for_kids", "platforms", "paused"}
@@ -31,8 +42,10 @@ def secrets():
 
 
 def save_secrets(**kw):
+    """None removes a key. The file is readable by this user only."""
     s = secrets(); s.update(kw)
-    SECRETS.parent.mkdir(parents=True, exist_ok=True)
+    for k in [k for k, v in s.items() if v is None]: del s[k]
+    SECRETS.parent.mkdir(parents=True, exist_ok=True); os.chmod(SECRETS.parent, 0o700)
     tmp = SECRETS.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
@@ -160,4 +173,35 @@ def vdir(vid):
 
 
 def log(*a):
-    print(time.strftime("%H:%M:%S"), *a, flush=True)
+    line = " ".join(map(str, a)); _logs.append((time.time(), line))
+    print(time.strftime("%H:%M:%S"), line, flush=True)
+
+
+def recent_logs(): return list(_logs)
+
+
+# ---- running other programs ----
+def self_cmd(*args):
+    """How to start this program again with other arguments, both from a checkout and from the installed app."""
+    return [sys.executable, *map(str, args)] if FROZEN else [sys.executable, "-m", "reelagents", *map(str, args)]
+
+
+def find_tool(name):
+    """Finds a program on PATH or where its own installer puts it (Claude Code goes to ~/.local/bin)."""
+    extra = [Path.home() / ".local/bin", Path.home() / ".claude/local", Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+    return shutil.which(name) or next((str(d / name) for d in extra if (d / name).exists()), None)
+
+
+def claude_bin(): return find_tool("claude") or "claude"
+
+
+def claude_env():
+    """The environment for `claude` runs: a long-lived token from `claude setup-token`, if one was saved in the setup page."""
+    env = dict(os.environ); tok = secrets().get("claude_token")
+    if tok: env["CLAUDE_CODE_OAUTH_TOKEN"] = tok
+    env["PATH"] = os.pathsep.join([env.get("PATH", ""), str(Path.home() / ".local/bin")])
+    return env
+
+
+def system():
+    return {"os": {"darwin": "macos"}.get(sys.platform, sys.platform), "arch": platform.machine().lower(), "frozen": FROZEN}
