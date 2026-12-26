@@ -1,6 +1,10 @@
-# Reel agents
+<p align="center"><img src="docs/assets/logo.svg" width="96" height="96" alt="Reel agents logo"></p>
 
-Your Raspberry Pi, Mac or Linux box, run from Telegram. It does three things:
+<h1 align="center">Reel agents</h1>
+
+<p align="center">Your Raspberry Pi, Mac or Linux box, run from Telegram.</p>
+
+It does three things:
 
 1. **Schedules your own videos** for Instagram, YouTube and Facebook.
 2. **Gives you Claude Code on the Pi**, with a shell and a desktop it can see, click and type on.
@@ -11,6 +15,11 @@ Your Raspberry Pi, Mac or Linux box, run from Telegram. It does three things:
                               └─ one line ─► ideas + styles ─► you pick ─► Claude makes it ─► you approve ─► scheduled
 
 Nothing is posted or made until you press a button.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
+  <img src="docs/screenshots/overview-light.png" alt="The setup page's Overview: a checklist of setup steps and whether the agents are running">
+</picture>
 
 ## Install
 Works on a Mac (Apple silicon or Intel), a Raspberry Pi 4 or 5 with 64-bit Raspberry Pi OS, and Ubuntu or Debian (x64 or arm64). You also need a paid Claude plan.
@@ -34,6 +43,14 @@ The installer adds ffmpeg and git (and, on Linux, a small virtual screen for Cla
 - **Video studio** (optional, only for having videos made): ElevenLabs key, the jobs repo with a deploy key made for you, and Claude in the cloud.
 
 From then on you run everything from Telegram. The setup page is only for changes.
+
+| Pair your Telegram bot | Set up each page |
+|---|---|
+| <img src="docs/screenshots/telegram.png" alt="Telegram screen with the bot token and a pairing code"> | <img src="docs/screenshots/pages.png" alt="Pages screen with a page's name, language, audience and default look"> |
+| **Connect Instagram, Facebook and YouTube** | **Video studio (dark theme)** |
+| <img src="docs/screenshots/connections.png" alt="Connections screen showing each platform and the Google app form"> | <img src="docs/screenshots/video-studio-dark.png" alt="Video studio screen in the dark theme"> |
+
+<p align="center"><img src="docs/screenshots/overview-phone.png" width="260" alt="The Overview on a phone"><br><sub>It works on a phone too.</sub></p>
 
 Useful commands: `reel-agents service status`, `reel-agents doctor`, `reel-agents test-cloud`. Logs: `journalctl -u reel-agents -f` (Linux) or `~/Library/Logs/reel-agents.log` (macOS). To update, run the installer again; your settings stay. To remove: `reel-agents service uninstall`, then delete `~/.reel-agents`.
 
@@ -85,11 +102,15 @@ Write normally: *make one about Channapatna toys*, *post at 8pm instead*, *use p
 Commands: `/make /styles /upload /edit /claude /stop /new /screen /ideas /queue /status /post 12 /pause /resume /voices /voice /here`. `/here` in a Telegram group with Topics turned on (make the bot an admin) gives every page its own topic.
 
 ## Good to know
-- Everything is in the data folder: `~/.local/share/reel-agents` on Linux, `~/Library/Application Support/reel-agents` on macOS, `data/` in a source checkout. Page settings are in `channels/`, general settings in `config.yaml`, keys in `secrets.json` (readable by you only, never sent to GitHub or the cloud or back to the browser). Back it up.\n- The setup page listens on your home network (port 8090). It needs your password, but it is plain HTTP, so don't forward that port to the internet.
+- Everything is in the data folder: `~/.local/share/reel-agents` on Linux, `~/Library/Application Support/reel-agents` on macOS, `data/` in a source checkout. Page settings are in `channels/`, general settings in `config.yaml`, keys in `secrets.json` (readable by you only, never sent to GitHub or the cloud or back to the browser). Back it up.
+- The setup page listens on your home network (port 8090). It needs your password, but it is plain HTTP, so don't forward that port to the internet.
 - Use your own music by putting mp3 files in `music/<page id>/` inside the data folder.
 - If Claude's plan limit is reached, work pauses and is retried every 30 minutes; posting of ready videos continues.
 - If the power fails during a post, the bot asks you whether it went out instead of posting twice.
 - `made_for_kids` is a legal declaration to YouTube. Check it for each page.
 - Tests: `pip install pytest && npm ci --prefix studio && python -m pytest tests` (they need Chrome; set `CHROME_PATH` if it isn't at /usr/bin/google-chrome). The setup page: `npm ci --prefix web && npm run dev --prefix web` while `python -m reelagents serve` runs. The desktop and Claude Code tests are skipped where those programs are missing.
 
-Licences: three.js (MIT) and Baloo Tamma 2 (SIL OFL) are included in `studio/kit`.
+## License
+Copyright 2026 Vineet Karni. Licensed under the [Apache License 2.0](LICENSE).
+
+`studio/kit` includes three.js (MIT) and Baloo Tamma 2 (SIL OFL), which keep their own licences.

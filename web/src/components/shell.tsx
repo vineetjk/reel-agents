@@ -22,9 +22,7 @@ export const NAV = [
 export function Logo({ className }: { className?: string }) {
   return (
     <div className={cn("flex items-center gap-2.5", className)}>
-      <div className="bg-brand text-brand-foreground flex size-8 items-center justify-center rounded-lg shadow-xs">
-        <svg viewBox="0 0 24 24" className="size-4" aria-hidden><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg>
-      </div>
+      <img src="/favicon.svg" alt="" className="size-8 shrink-0" />
       <div className="leading-tight">
         <div className="text-sm font-semibold">Reel agents</div>
         <div className="text-muted-foreground text-xs">Setup</div>
