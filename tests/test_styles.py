@@ -4,6 +4,8 @@ from PIL import Image
 from reelagents import admin, bot, brain, cloud, core, pipeline as pl, samples, styles, stylelab, telegram as tg, updates
 from tests.test_flow import SCRIPT, env  # noqa: F401
 
+REAL_API = tg.api  # before the env fixture swaps in its fake
+
 
 def picture(path, color=(200, 120, 40)):
     Image.new("RGB", (400, 600), color).save(path, "PNG"); return path
@@ -186,3 +188,30 @@ def test_schedule_own_videos_from_the_setup_page(env, monkeypatch, tmp_path):
         if core.one("SELECT state FROM videos WHERE id=?", i)["state"] == "failed": break
         t.sleep(0.1)
     assert next(x for x in own.web_list() if x["id"] == i)["error"]
+
+
+def test_telegram_upload_retries_and_falls_back(env, monkeypatch):
+    """A dropped upload is tried again with the files rewound; a group Telegram won't take goes one picture at a time; errors never show the token."""
+    import requests
+    core.save_secrets(telegram="123:SECRET", owner=1); monkeypatch.setattr(tg, "WAIT", (0, 0)); monkeypatch.setattr(tg, "api", REAL_API)
+    calls = []
+
+    class Ok:
+        def json(self): return {"ok": True, "result": {"message_id": 7}}
+
+    def post(url, data=None, files=None, timeout=None):
+        method = url.rsplit("/", 1)[1]; body = {k: v[1].read() for k, v in (files or {}).items()}
+        calls.append((method, body))
+        if method == "sendMediaGroup": raise requests.ConnectionError(f"HTTPSConnectionPool(host='api.telegram.org', port=443): Max retries exceeded with url: {url} (Caused by ProtocolError('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer')))")
+        if method == "sendPhoto" and sum(m == "sendPhoto" for m, _ in calls) == 1: raise requests.ConnectionError("reset")
+        return Ok()
+
+    monkeypatch.setattr(requests, "post", post); monkeypatch.setattr(tg.requests, "post", post)
+    pages = styles.grid_pages()[:3]
+    tg.album(pages, "Every style")
+    groups = [b for m, b in calls if m == "sendMediaGroup"]; photos = [b for m, b in calls if m == "sendPhoto"]
+    assert len(groups) == 3 and all(len(b["p0"]) > 1000 for b in groups)  # each try sent the whole files, not an empty rewound-less body
+    assert len(photos) == 4 and photos[0]["photo"] == photos[1]["photo"] == pages[0].read_bytes()  # first photo dropped once, sent again whole
+    try: tg.api("sendMediaGroup", media=[])
+    except RuntimeError as e: msg = str(e)
+    assert "SECRET" not in msg and "Connection reset by peer" in msg and msg.startswith("Telegram sendMediaGroup: ConnectionError")
