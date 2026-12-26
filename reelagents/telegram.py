@@ -1,5 +1,6 @@
 """A small Telegram client that talks to one owner only."""
 import html, json
+from pathlib import Path
 import requests
 from . import core
 
@@ -33,9 +34,31 @@ def say(text, cid=None, buttons=None):
     return api("sendMessage", text=text, parse_mode="HTML", link_preview_options={"is_disabled": True}, reply_markup=buttons, **_place(cid))["message_id"]
 
 
-def video(path, caption, cid=None, buttons=None):
+def video(path, caption, cid=None, buttons=None, size=(1080, 1920)):
     with open(path, "rb") as f:
-        return api("sendVideo", files={"video": ("video.mp4", f, "video/mp4")}, timeout=600, caption=caption[:1024], supports_streaming="true", width=1080, height=1920, reply_markup=buttons, **_place(cid))["message_id"]
+        return api("sendVideo", files={"video": ("video.mp4", f, "video/mp4")}, timeout=600, caption=caption[:1024], supports_streaming="true", width=size and size[0], height=size and size[1], reply_markup=buttons, **_place(cid))["message_id"]
+
+
+def photo(path, caption="", cid=None, buttons=None):
+    with open(path, "rb") as f:
+        return api("sendPhoto", files={"photo": (Path(path).name, f)}, timeout=120, caption=caption[:1024], reply_markup=buttons, **_place(cid))["message_id"]
+
+
+def document(path, caption="", cid=None):
+    with open(path, "rb") as f:
+        return api("sendDocument", files={"document": (Path(path).name, f)}, timeout=600, caption=caption[:1024], **_place(cid))["message_id"]
+
+
+def download(file_id, dest):
+    """Bots can fetch files up to 20 MB; the caller checks the size first."""
+    path = api("getFile", file_id=file_id)["file_path"]
+    try:
+        with requests.get(f"https://api.telegram.org/file/bot{core.secrets()['telegram']}/{path}", stream=True, timeout=120) as r:
+            if not r.ok: raise RuntimeError(f"Telegram download: error {r.status_code}")
+            with open(dest, "wb") as f:
+                for b in r.iter_content(1 << 20): f.write(b)
+    except requests.RequestException as e:
+        raise RuntimeError(f"Telegram download: {type(e).__name__}") from None
 
 
 def make_topics(chat):

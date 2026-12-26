@@ -131,7 +131,26 @@ summary: one or two lines on what this profile does or what changed.""", obj(yam
     return yaml.safe_load(re.sub(r"^```\w*|```$", "", r["yaml"].strip(), flags=re.M)), r["summary"]
 
 
-ACTIONS = ["add_idea", "find_ideas", "show_status", "show_queue", "pause", "resume", "new_channel", "edit_channel", "answer"]
+PLAN = obj(page=S, when=S, platforms=arr({"type": "string", "enum": ["instagram", "facebook", "youtube"]}), title=S, caption=S, hashtags=arr(S))
+
+
+def plan_post(text, chans, before=None):
+    pages = "\n".join(f"- {k}: {c['name']} | {c['theme']} | caption language {c['language']} | tone {c.get('tone', '')}" for k, c in chans.items())
+    return ask(f"""PAGES
+{pages}
+Now: {core.now():%A %Y-%m-%dT%H:%M} ({core.config()['timezone']})
+{'CURRENT PLAN (change only what the owner asks for, copy the rest exactly)' + chr(10) + json.dumps(before, ensure_ascii=False) if before else ''}
+The owner has a finished video to post and says: {text}
+
+You cannot see the video. Return the post plan.
+- page: a page id from the list, or "" if it is not clear.
+- when: local time as YYYY-MM-DDTHH:MM, "now" only if they ask to post at once, or "" if they give no time. A bare hour such as 7 means the next 7 that suits posting, normally the evening.
+- platforms: only those they name; empty if they name none.
+- title: a short, honest title under 90 characters. caption: if they give caption text, use it word for word; otherwise 1-3 friendly lines in the page's language, using only what they told you. Add no facts, dates or numbers of your own.
+- hashtags: 3-6 that fit.""", PLAN)
+
+
+ACTIONS = ["computer", "edit_video", "add_idea", "find_ideas", "show_status", "show_queue", "pause", "resume", "new_channel", "edit_channel", "answer"]
 
 
 def route(text, state):
@@ -140,5 +159,6 @@ def route(text, state):
 
 Owner's message: {text}
 
-Pick one action. channel = a page id from the state, or "" if none or unclear. text = for add_idea, new_channel, edit_channel: the full request in the owner's words; for answer: your short reply, using only the state above.
-Use answer to ask which page is meant when it is unclear.""", obj(action={"type": "string", "enum": ACTIONS}, channel=S, text=S))
+Pick one action. channel = a page id from the state, or "" if none or unclear. video = the video number for edit_video, else 0. text = for computer, edit_video, add_idea, new_channel, edit_channel: the full request in the owner's words; for answer: your short reply, using only the state above.
+computer = work for Claude Code on the Raspberry Pi itself: files, programs, the browser or desktop, or carrying on such a task. edit_video = change the time, page, platforms or caption of a numbered video.
+Use answer to ask which page is meant when it is unclear.""", obj(action={"type": "string", "enum": ACTIONS}, channel=S, video=N, text=S))

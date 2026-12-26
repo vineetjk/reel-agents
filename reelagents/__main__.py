@@ -17,6 +17,7 @@ def setup():
                 off = u["update_id"] + 1; m = u.get("message", {})
                 if m.get("text", "").strip() == code and m["chat"]["type"] == "private": core.save_secrets(owner=m["from"]["id"]); core.set_kv("offset", off); tg.say("👋 Connected. I'll only listen to you."); print("Connected.")
         if "owner" not in core.secrets(): sys.exit("No code arrived in 10 minutes. Run setup again.")
+    print("\nThe next two are only for making videos. Press Enter to skip them if you just want to schedule your own.")
     keep("elevenlabs", "ElevenLabs API key")
     url = input("Claude scheduled task Fire URL (Enter to keep or skip): ").strip()
     if url: core.save_secrets(cloud={"url": url, "token": getpass.getpass("Its token: ").strip()})
@@ -64,12 +65,16 @@ def doctor():
         if not shutil.which(x): raise RuntimeError("not installed")
     def private_repo():
         cloud.repo(); cloud.git("push", "-q", "--dry-run", "origin", "HEAD:refs/heads/job/doctor")
-    ok = [test("ffmpeg", lambda: has("ffmpeg")), test("Claude on the Pi", claude), test("Telegram", lambda: "@" + tg.api("getMe")["username"]), test("ElevenLabs", eleven),
-          test("GitHub repo can be pushed to", private_repo), test("Claude cloud link", lambda: urlparse(core.secrets()["cloud"]["url"]).path and "saved (try test-cloud)")]
+    def screen():
+        from . import desktop
+        f = desktop.shot(); f.unlink(); return f"display {core.config()['assistant']['display']}"
+    ok = [test("ffmpeg", lambda: has("ffmpeg")), test("Claude on the Pi", claude), test("Telegram", lambda: "@" + tg.api("getMe")["username"]), test("Pi desktop", screen)]
+    if not core.studio(): print("SKIP making videos: ElevenLabs or Claude cloud is not set up. Scheduling your own videos works without them")
+    else: ok += [test("ElevenLabs", eleven), test("GitHub repo can be pushed to", private_repo), test("Claude cloud link", lambda: urlparse(core.secrets()["cloud"]["url"]).path and "saved (try test-cloud)")]
     for c in core.channels().values():
         ok.append(test(f"page {c['id']}", lambda: (_ for _ in ()).throw(RuntimeError("; ".join(b))) if (b := core.check_channel(c)) else ""))
         for k, p in c["cast"].items():
-            if not p.get("voice"): print(f"TODO page {c['id']}: choose a voice for {k} (/voices, then /voice {c['id']} {k} VOICE_ID)")
+            if core.studio() and not p.get("voice"): print(f"TODO page {c['id']}: choose a voice for {k} (/voices, then /voice {c['id']} {k} VOICE_ID)")
         for p, m in c["platforms"].items():
             if m == "api" and not core.accounts(c["id"]).get(p): print(f"TODO page {c['id']}: {p} is not connected, so I'll send you those videos to post yourself")
     sys.exit(0 if all(ok) else 1)
@@ -100,14 +105,18 @@ def loop(f, every):
 
 
 def run():
-    from . import bot, pipeline
-    if not {"telegram", "owner", "elevenlabs", "cloud"} <= set(core.secrets()): sys.exit("Run setup first: python -m reelagents setup")
+    from . import assistant, bot, own, pipeline, web
+    if not {"telegram", "owner"} <= set(core.secrets()): sys.exit("Run setup first: python -m reelagents setup")
     import fcntl
     lock = open(core.DATA / "run.lock", "w")
     try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError: sys.exit("The agents are already running.")
-    try: pipeline.recover()
-    except Exception as e: core.log("recover", repr(e))
+    for f in (pipeline.recover, assistant.recover, bot.menu):
+        try: f()
+        except Exception as e: core.log("start", repr(e))
+    try: web.serve()
+    except OSError as e: core.log("the upload page could not start:", e)
+    loop(own.watch, 5)
     loop(pipeline.work_once, 20); loop(pipeline.post_once, 30); loop(pipeline.daily, 1800)
     core.log("agents are running"); bot.listen()
 

@@ -1,12 +1,12 @@
 """Moves each approved idea along: script -> voice -> submit -> cloud -> review -> ready -> posted."""
 import json, shutil, time
 from datetime import datetime, timedelta
-from . import brain, cloud, core, publish, telegram as tg, voice
+from . import brain, cloud, core, own, publish, telegram as tg, voice, web
 from .core import q, one, set_video, vdir
 from .telegram import esc
 
 ACTIVE = ("script", "script_review", "voice", "submit", "cloud", "deliver", "review", "ready")
-LABEL = {"script": "writing the script", "script_review": "waiting for your script OK", "voice": "recording the voice", "submit": "waiting for Claude cloud", "cloud": "Claude is making the video",
+LABEL = {"intake": "being checked", "draft": "waiting for you to schedule it", "script": "writing the script", "script_review": "waiting for your script OK", "voice": "recording the voice", "submit": "waiting for Claude cloud", "cloud": "Claude is making the video",
          "deliver": "sending you the video", "review": "waiting for your final OK", "ready": "ready to post", "posting": "posting", "posted": "posted", "failed": "stopped", "dropped": "dropped"}
 
 
@@ -33,7 +33,12 @@ def add_idea(c, idea):
     return i
 
 
+def need_studio():
+    if not core.studio(): raise RuntimeError("Making videos needs the studio part of the setup (ElevenLabs and Claude cloud, see the README). You can still send me your own videos to schedule.")
+
+
 def find_ideas(c):
+    need_studio()
     core.set_kv(f"research:{c['id']}", time.time())
     ideas = brain.research(c)
     for x in ideas: add_idea(c, x)
@@ -50,7 +55,7 @@ def approve_idea(i):
 
 def wants_ideas(c):
     q("UPDATE ideas SET status='old' WHERE channel=? AND status='new' AND created<?", c["id"], time.time() - 10 * 86400)
-    return (not c.get("paused") and not quiet() and time.time() - core.kv(f"research:{c['id']}", 0) > 20 * 3600 and count(c["id"], *ACTIVE) < c.get("queue_target", 10)
+    return (core.studio() and not c.get("paused") and not quiet() and time.time() - core.kv(f"research:{c['id']}", 0) > 20 * 3600 and count(c["id"], *ACTIVE) < c.get("queue_target", 10)
             and one("SELECT COUNT(*) n FROM ideas WHERE channel=? AND status='new'", c["id"])["n"] < 5)
 
 
@@ -147,22 +152,24 @@ def last_slot(c, now):
 
 def start_posting(v, c):
     if not q("UPDATE videos SET state='posting' WHERE id=? AND state='ready'", v["id"]): return
-    for p in ("instagram", "facebook", "youtube"):
+    only = json.loads(v["only"]) if v["only"] else own.PLATFORMS
+    for p in own.PLATFORMS:
         mode = (c.get("platforms") or {}).get(p, "off")
-        if mode == "off": continue
+        if mode == "off" or p not in only: continue
         if mode == "api" and not core.accounts(c["id"]).get(p): mode = "manual"
         q("INSERT OR IGNORE INTO posts(video,platform,status,created) VALUES(?,?,?,?)", v["id"], p, "due" if mode == "api" else "manual", time.time())
     m = [r["platform"] for r in q("SELECT platform FROM posts WHERE video=? AND status='manual'", v["id"])]
     if m:
-        s = json.loads(v["script"])
-        tg.video(vdir(v["id"]) / "video.mp4", f"📤 Time to post #{v['id']} yourself on: {', '.join(m)}\nTitle: {s['youtube_title']}", c["id"], tg.keys(*[[(f"✅ Posted on {p}", f"post:sent:{v['id']}:{p}")] for p in m]))
+        s = json.loads(v["script"]); f, small = own.preview(v["id"])
+        tg.video(f, f"📤 Time to post #{v['id']} yourself on: {', '.join(m)}\nTitle: {s['youtube_title']}", c["id"], tg.keys(*[[(f"✅ Posted on {p}", f"post:sent:{v['id']}:{p}")] for p in m]), size=(1080, 1920) if s["scenes"] else None)
+        if small: tg.say(f"That is a small copy. Get the full video on your home Wi-Fi: {web.link('down', v['id'], 24 * 60)}", c["id"])
         tg.say(f"<code>{esc(full_caption(c, s))}</code>", c["id"])
     finish(v["id"])
 
 
 def full_caption(c, s):
     tags = list(dict.fromkeys(t if t.startswith("#") else "#" + t for t in s["hashtags"] + c.get("hashtags", [])))[:12]
-    return "\n\n".join(x for x in (s["caption"], c.get("footer", ""), " ".join(tags)) if x)
+    return "\n\n".join(x for x in (s["caption"], c.get("footer", "") if s.get("ai", True) else "", " ".join(tags)) if x)
 
 
 def finish(vid):
@@ -175,10 +182,11 @@ def finish(vid):
 
 def post_once():
     now, chans = core.now(), core.channels()
+    own.due_now(chans, start_posting)
     for c in chans.values():
         s = None if c.get("paused") else last_slot(c, now)
         if s and core.kv(f"slot:{c['id']}", "") < s.isoformat():
-            v = one("SELECT * FROM videos WHERE channel=? AND state='ready' ORDER BY ready_at LIMIT 1", c["id"])
+            v = one("SELECT * FROM videos WHERE channel=? AND state='ready' AND due IS NULL ORDER BY ready_at LIMIT 1", c["id"])
             if v: core.set_kv(f"slot:{c['id']}", s.isoformat()); start_posting(v, c)
             else: once_a_day(f"empty:{c['id']}", f"😶 It's posting time for {esc(c['name'])}, but no video is ready.", c["id"])
     for p in q("SELECT p.*, v.channel, v.script, v.title FROM posts p JOIN videos v ON v.id=p.video WHERE p.status='due' AND p.next_try<? ORDER BY p.id", time.time()):
@@ -188,7 +196,7 @@ def post_once():
         q("UPDATE posts SET status='sending', tries=tries+1 WHERE id=?", p["id"])
         try:
             if not acc: raise RuntimeError("this account is not connected")
-            rid, url = publish.SEND[p["platform"]](acc, vdir(p["video"]) / "video.mp4", full_caption(c, s), c, s)
+            rid, url = publish.SEND[p["platform"]](acc, vdir(p["video"]) / "video.mp4", full_caption(c, s), {**c, "ai_label": s.get("ai", c.get("ai_label", True))}, s)
             q("UPDATE posts SET status='sent', remote=?, url=? WHERE id=?", rid, url, p["id"])
             tg.say(f"✅ #{p['video']} {esc(p['title'])} is on {p['platform']}\n{esc(url)}", c["id"])
         except publish.Unsure as e:
@@ -210,6 +218,7 @@ def unsure(p, c, e):
 
 def recover():
     """After a power cut: anything caught in the middle of posting is asked about, never posted twice."""
+    q("DELETE FROM videos WHERE state='intake'")  # its file is still in the inbox and is taken in again
     for p in q("SELECT p.*, v.channel FROM posts p JOIN videos v ON v.id=p.video WHERE p.status='sending'"):
         c = core.channels().get(p["channel"])
         if c: unsure(p, c, "restarted while posting")

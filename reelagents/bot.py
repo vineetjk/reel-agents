@@ -1,13 +1,22 @@
 """Telegram: buttons, commands and plain messages. Everyone except the owner is ignored."""
-import time
+import re, time
 from concurrent.futures import ThreadPoolExecutor
-from . import brain, core, pipeline as pl, telegram as tg, voice
+from . import assistant, brain, core, desktop, own, pipeline as pl, telegram as tg, voice, web
 from .core import one, q
 from .telegram import esc
 
-slow = ThreadPoolExecutor(1)
-HELP = """Just write to me normally, in English or Kannada. For example: <i>make one about Channapatna toys</i>, <i>post at 8pm instead</i>, <i>start a new page about space facts</i>.
+slow, media = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
+HELP = """<b>Post your own video:</b> send it here with a line such as <i>Dasara facts, tomorrow 7pm, Instagram and YouTube</i>. You get a card to check first.
+<b>Use the Pi:</b> /claude and what you want done.
+Or just write to me normally, in English or Kannada: <i>move #12 to Friday 6pm</i>, <i>make one about Channapatna toys</i>.
 
+/upload – a link for videos over 20 MB (same Wi-Fi)
+/edit 12 tomorrow 8pm – change a scheduled video
+/claude – give Claude Code a task on the Pi
+/stop – end that task · /new – start a fresh conversation
+/screen – see the Pi's desktop
+
+<b>Pages and studio</b>
 /ideas – find ideas now
 /queue – what is being made and what is ready
 /status – all pages at a glance
@@ -30,8 +39,8 @@ def status():
 
 
 def queue(cid=None):
-    rows = q("SELECT * FROM videos WHERE state NOT IN ('posted','dropped') ORDER BY channel, COALESCE(ready_at, 9e12), id")
-    return "\n".join(f"#{v['id']} {esc(v['title'])} – {pl.LABEL[v['state']]}" for v in rows if not cid or v["channel"] == cid) or "The pipeline is empty. Send /ideas."
+    rows = q("SELECT * FROM videos WHERE state NOT IN ('posted','dropped') ORDER BY channel, COALESCE(due, ready_at, 9e12), id")
+    return "\n".join(f"#{v['id']} {esc(v['title'])} – {pl.LABEL[v['state']]}{' at ' + own.when_text(v['due']) if v['due'] else ''}" for v in rows if not cid or v["channel"] == cid) or "The pipeline is empty. Send /ideas."
 
 
 def pick(cid, thread=None):
@@ -43,14 +52,16 @@ def pick(cid, thread=None):
     return next(iter(chans.values())) if len(chans) == 1 else None
 
 
+def guarded(f, *a, cid=None):
+    try: f(*a)
+    except Exception as e:
+        core.log("bot", repr(e))
+        try: tg.say(f"⚠️ That didn't work: {esc(str(e)[:400])}", cid)
+        except Exception as e2: core.log("bot", repr(e2))
+
+
 def background(f, *a, cid=None):
-    def run():
-        try: f(*a)
-        except Exception as e:
-            core.log("bot", repr(e))
-            try: tg.say(f"⚠️ That didn't work: {esc(str(e)[:400])}", cid)
-            except Exception as e2: core.log("bot", repr(e2))
-    slow.submit(run)
+    slow.submit(guarded, f, *a, cid=cid)
 
 
 def set_paused(c, on):
@@ -69,6 +80,7 @@ def profile_change(text, c=None):
 
 
 def own_idea(c, text):
+    pl.need_studio()
     tg.say("👍 Checking the facts for that idea…", c["id"]); pl.add_idea(c, brain.own_idea(c, text))
 
 
@@ -78,6 +90,8 @@ def free_text(text, thread):
     if a == "show_status": return tg.say(status())
     if a == "show_queue": return tg.say(queue(c and c["id"]))
     if a == "new_channel": return profile_change(text)
+    if a == "computer": return assistant.start(r["text"] or text)
+    if a == "edit_video": return own.plan(int(r["video"]), r["text"] or text)
     if not c: return tg.say("Which page is that for? " + ", ".join(core.channels()))
     if a == "add_idea": own_idea(c, r["text"] or text)
     elif a == "find_ideas": tg.say("🔎 Looking for ideas. This takes a few minutes.", c["id"]); pl.find_ideas(c)
@@ -98,14 +112,44 @@ def voices():
     tg.say("\n".join(f"{esc(v['name'])}: <code>{v['voice_id']}</code>" for v in r.json()["voices"][:60]) or "No voices yet. Add some in ElevenLabs first.")
 
 
+def on_file(m, f, name, mime):
+    """A video goes to the inbox to be scheduled; any other file goes to Claude's workspace."""
+    text, video = (m.get("caption") or "").strip(), mime.startswith("video/")
+    if f.get("file_size", 0) > 20_000_000:
+        return tg.say(f"That file is over 20 MB, the most Telegram lets a bot fetch. On the Pi's Wi-Fi, open this and send it there (works for 30 minutes):\n{web.link('up')}" if video else "That file is over 20 MB, the most Telegram lets a bot fetch.")
+    if video:
+        dest = own.new_name(name); part = dest.with_suffix(".part"); tg.download(f["file_id"], part); return own.deliver(part, dest, text)
+    d = assistant.workspace() / "from-telegram"; d.mkdir(exist_ok=True); dest = d / (re.sub(r"[^\w.-]+", "_", name).lstrip(".")[-80:] or "file"); tg.download(f["file_id"], dest)
+    if text: assistant.start(f"The owner sent the file from-telegram/{dest.name} and says: {text}")
+    else: tg.say(f"Saved as <code>from-telegram/{esc(dest.name)}</code> for Claude. Tell me what to do with it: /claude …")
+
+
+def screen():
+    f = desktop.shot(); tg.photo(f, "The Pi's desktop"); f.unlink()
+
+
 def on_message(m):
+    for k, name, mime in (("video", "video.mp4", "video/mp4"), ("animation", "video.mp4", "video/mp4"), ("document", "file", ""), ("photo", "photo.jpg", "image/jpeg")):
+        if m.get(k):
+            f = m[k][-1] if k == "photo" else m[k]; core.set_kv("waiting", None)
+            return media.submit(guarded, on_file, m, f, f.get("file_name") or name, f.get("mime_type") or mime)
     text, thread = (m.get("text") or "").strip(), m.get("message_thread_id")
-    if not text: return tg.say("I can only read text messages for now.")
+    if not text: return tg.say("I can take text, videos, photos and files.")
     wait = core.kv("waiting")
     if text.startswith("/"):
         core.set_kv("waiting", None)
         cmd, *args = text.split(); cmd = cmd[1:].split("@")[0].lower(); c = pick(args[0] if args else "", thread)
+        rest = text.split(None, 1)[1].strip() if args else ""
         if cmd == "status": tg.say(status())
+        elif cmd == "claude": assistant.start(rest) if rest else tg.say("Send the task with it, for example: /claude check how much disk space is left")
+        elif cmd == "stop": assistant.stop()
+        elif cmd == "new": core.set_kv("session", None); tg.say("🆕 Claude starts a fresh conversation with your next task.")
+        elif cmd == "screen": background(screen)
+        elif cmd == "upload": tg.say(f"Open this on the same Wi-Fi as the Pi (works for 30 minutes):\n{web.link('up')}")
+        elif cmd == "cancel": tg.say("OK, left as it was.")
+        elif cmd == "edit":
+            if len(args) > 1 and args[0].isdigit(): background(own.plan, int(args[0]), rest.split(None, 1)[1])
+            else: tg.say("Send it like this: /edit 12 tomorrow 8pm, only Instagram")
         elif cmd == "queue": tg.say(queue())
         elif cmd == "ideas":
             for x in ([c] if c else core.channels().values()):
@@ -125,6 +169,7 @@ def on_message(m):
         return
     if wait:
         core.set_kv("waiting", None); kind, i = wait
+        if kind == "own": return background(own.plan, i, text)
         if kind == "idea":
             x = one("SELECT * FROM ideas WHERE id=?", i); c = core.channels()[x["channel"]]; q("UPDATE ideas SET status='changed' WHERE id=?", i)
             return background(own_idea, c, f"{x['title']}. Change it like this: {text}", cid=c["id"])
@@ -138,6 +183,12 @@ def on_message(m):
 def on_button(data):
     """Returns the short text shown on the phone. Each change checks the current state, so old buttons do nothing."""
     kind, act, key, *rest = data.split(":")
+    if kind == "own": return own.on_button(act, int(key))
+    if kind == "ok":
+        a = one("SELECT * FROM approvals WHERE id=?", int(key))
+        if not a or not q("UPDATE approvals SET answer=? WHERE id=? AND answer IS NULL", "no" if act == "no" else "yes", a["id"]): return "Already handled"
+        if act == "all": core.set_kv(f"trust:{a['task']}", True)
+        return {"no": "Refused", "yes": "Allowed", "all": "Allowed until this task ends"}[act]
     if kind == "idea":
         i = int(key)
         if act == "yes": return "On it! The script is next." if pl.approve_idea(i) else "Already handled"
@@ -165,6 +216,12 @@ def on_button(data):
         core.save_channel(d); chat = core.kv("chat")
         if chat: tg.make_topics(chat)
         tg.say(f"Saved <b>{esc(d['name'])}</b>." + ("" if all(x.get("voice") for x in d["cast"].values()) else "\nChoose voices with /voices and /voice before its first video."), d["id"]); return "Saved"
+
+
+def menu():
+    """Fills the list Telegram shows when you type /."""
+    tg.api("setMyCommands", commands=[{"command": k, "description": d} for k, d in (("queue", "What is scheduled and in the works"), ("upload", "Link for a big video"), ("claude", "Give Claude a task on the Pi"),
+           ("stop", "End Claude's task"), ("new", "Fresh Claude conversation"), ("screen", "See the Pi's desktop"), ("ideas", "Find video ideas"), ("status", "All pages at a glance"), ("help", "How this works"))])
 
 
 def listen():

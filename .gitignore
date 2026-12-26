@@ -7,3 +7,4 @@ __pycache__/
 jobs/
 *.pyc
 .pytest_cache/
+secrets.json

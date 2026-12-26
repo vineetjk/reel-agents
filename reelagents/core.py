@@ -40,6 +40,11 @@ def save_secrets(**kw):
     os.replace(tmp, SECRETS)
 
 
+def studio():
+    """True when the optional video-making part (ElevenLabs voice, Claude cloud) is set up."""
+    return {"elevenlabs", "cloud"} <= set(secrets())
+
+
 def accounts(cid):
     return secrets().get("accounts", {}).get(cid, {})
 
@@ -98,9 +103,18 @@ CREATE TABLE IF NOT EXISTS videos(id INTEGER PRIMARY KEY, idea INTEGER, channel 
 CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY, video INTEGER, platform TEXT, status TEXT, remote TEXT, url TEXT, error TEXT, tries INTEGER DEFAULT 0,
   next_try REAL DEFAULT 0, created REAL, stats TEXT, UNIQUE(video, platform));
 CREATE TABLE IF NOT EXISTS usage(channel TEXT, month TEXT, kind TEXT, n INTEGER, PRIMARY KEY(channel, month, kind));
+CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY, task TEXT, tool TEXT, answer TEXT, created REAL);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
 """
+ADDED = {"videos": {"due": "REAL", "only": "TEXT"}}  # columns newer than the first release: own posting time, own list of platforms
 _lock, _db = threading.RLock(), {}
+
+
+def _upgrade(c):
+    for table, cols in ADDED.items():
+        have = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
+        for k, kind in cols.items():
+            if k not in have: c.execute(f"ALTER TABLE {table} ADD COLUMN {k} {kind}")
 
 
 def q(sql, *a):
@@ -109,8 +123,8 @@ def q(sql, *a):
         p = str(DATA / "reels.db")
         if p not in _db:
             DATA.mkdir(parents=True, exist_ok=True)
-            c = sqlite3.connect(p, check_same_thread=False); c.row_factory = sqlite3.Row
-            c.execute("PRAGMA journal_mode=WAL"); c.executescript(SCHEMA); _db[p] = c
+            c = sqlite3.connect(p, check_same_thread=False, timeout=30); c.row_factory = sqlite3.Row
+            c.execute("PRAGMA journal_mode=WAL"); c.executescript(SCHEMA); _upgrade(c); _db[p] = c
         cur = _db[p].execute(sql, a)
         rows = [dict(r) for r in cur.fetchall()] if cur.description else None
         _db[p].commit()
