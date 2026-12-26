@@ -5,6 +5,7 @@ claude:
   timeout_s: 900
 video: {width: 1080, height: 1920, fps: 24}
 voice:
+  by: cloud                # cloud = Claude in the cloud records it with your ElevenLabs connector; pi = this machine, with your ElevenLabs key
   model: eleven_v3         # supports Kannada; eleven_v4 does too
   music_model: music_v2_5
 render:

@@ -179,14 +179,14 @@ def start_agents():
     with _lock:
         if _state["agents"] or not agents_ready(): return False
         _state.update(agents=True, since=time.time())
-    from . import assistant, bot, own, pipeline, web
+    from . import assistant, bot, own, pipeline, progress, web
     from .__main__ import loop
     for f in (pipeline.recover, assistant.recover, bot.menu):
         try: f()
         except Exception as e: core.log("start", repr(e))
     try: web.serve()
     except OSError as e: core.log("the upload page could not start:", e)
-    loop(own.watch, 5); loop(bot.run_asks, 2); loop(pipeline.work_once, 20); loop(pipeline.post_once, 30); loop(pipeline.daily, 1800)
+    loop(own.watch, 5); loop(bot.run_asks, 2); loop(pipeline.work_once, 20); loop(pipeline.post_once, 30); loop(pipeline.daily, 1800); loop(progress.sync, 30)
     threading.Thread(target=bot.listen, daemon=True, name="bot").start()
     core.log("agents are running"); return True
 
@@ -440,12 +440,32 @@ def _pub():
     f = cloud.KEY().with_suffix(".pub"); return f.read_text().strip() if f.exists() else None
 
 
+def _progress():
+    from . import progress
+    return progress
+
+
+def _pl():
+    from . import pipeline
+    return pipeline
+
+
+def _voice_by():
+    from . import voice
+    return voice.by()
+
+
+def _making(f, i, no):
+    if not f(i): raise Problem(no)
+    return {"videos": _progress().made()}
+
+
 def studio_get():
     s = core.secrets(); st = core.config().get("studio") or {}
     cl = s.get("cloud") or {}
     return {"elevenlabs": bool(s.get("elevenlabs")), "cloud_url": cl.get("url", ""), "cloud_token": bool(cl.get("token")),
             "repo": st.get("repo", ""), "branch": st.get("branch", "main"), "git_name": st.get("git_name", ""), "git_email": st.get("git_email", ""),
-            "deploy_key": _pub(), "ready": core.studio()}
+            "deploy_key": _pub(), "ready": core.studio(), "voice_by": _voice_by()}
 
 
 def studio_put(body):
@@ -457,6 +477,9 @@ def studio_put(body):
         tok = str(body.get("cloud_token") or "").strip() or (s.get("cloud") or {}).get("token")
         if not tok: raise Problem("Paste the token that was shown with the Fire URL.")
         core.save_secrets(cloud={"url": url, "token": tok})
+    if body.get("voice_by") in ("cloud", "pi"):
+        f = core.DATA / "config.yaml"; mine = (yaml.safe_load(f.read_text()) or {}) if f.exists() else {}
+        mine.setdefault("voice", {})["by"] = body["voice_by"]; core.DATA.mkdir(parents=True, exist_ok=True); f.write_text(yaml.safe_dump(mine, allow_unicode=True, sort_keys=False))
     rep = {k: str(body[k]).strip() for k in ("repo", "branch", "git_name", "git_email") if k in body}
     if rep.get("repo") and not re.fullmatch(r"(git@[\w.\-]+:[\w.\-]+/[\w.\-]+?(\.git)?|https://[\w.\-]+/[\w.\-]+/[\w.\-]+?(\.git)?)", rep["repo"]): raise Problem("The repo should look like git@github.com:you/reel-agents.git")
     if rep.get("git_email") and "@" not in rep["git_email"]: raise Problem("That email address doesn't look right.")
@@ -554,6 +577,9 @@ route("POST", "/api/update/check")(lambda h, m, b: _updates().check(force=True))
 route("POST", "/api/update/apply")(lambda h, m, b: _update_apply(b))
 route("PUT", "/api/update/token")(lambda h, m, b: _update_token(b))
 route("DELETE", "/api/update/token")(lambda h, m, b: _updates().forget_token())
+route("GET", "/api/making")(lambda h, m, b: {"videos": _progress().made(), "voice_by": _voice_by()})
+route("POST", r"/api/making/(\d+)/retry")(lambda h, m, b: _making(_pl().retry, int(m[1]), "This video has already moved on."))
+route("POST", r"/api/making/(\d+)/drop")(lambda h, m, b: _making(_pl().drop, int(m[1]), "This video can't be dropped now."))
 route("GET", "/api/logs")(lambda h, m, b: {"lines": [{"t": t, "text": x} for t, x in core.recent_logs()[-200:]]})
 
 

@@ -20,6 +20,7 @@ def env(tmp_path, monkeypatch):
     def api(method, files=None, timeout=60, poll=None, **kw): sent.append((method, kw)); return {"message_id": len(sent), "message_thread_id": 7}
     monkeypatch.setattr(tg, "api", api); monkeypatch.setattr(pl, "quiet", lambda: False)
     core.save_secrets(telegram="t", owner=1, elevenlabs="k", cloud={"url": "https://api.anthropic.com/v1/claude_code/routines/trig_1/fire", "token": "x"})
+    core.DATA.mkdir(parents=True, exist_ok=True); (core.DATA / "config.yaml").write_text("voice: {by: pi}\n")  # these tests record on this machine; test_voice_progress covers the cloud
     c = core.channels()["kartoon_kannadiga"]
     for p in c["cast"].values(): p["voice"] = "v1"
     core.save_channel(c)

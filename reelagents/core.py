@@ -54,8 +54,9 @@ def save_secrets(**kw):
 
 
 def studio():
-    """True when the optional video-making part (ElevenLabs voice, Claude cloud) is set up."""
-    return {"elevenlabs", "cloud"} <= set(secrets())
+    """True when the optional video-making part is set up: Claude in the cloud, and the ElevenLabs key if this machine records the voice."""
+    s = secrets(); pi = str(config()["voice"].get("by", "cloud")).lower() == "pi"
+    return "cloud" in s and (not pi or "elevenlabs" in s)
 
 
 def accounts(cid):
@@ -120,7 +121,7 @@ CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY, task TEXT, tool TEX
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS asks(id INTEGER PRIMARY KEY, what TEXT, args TEXT, created REAL, done INTEGER DEFAULT 0);
 """
-ADDED = {"videos": {"due": "REAL", "only": "TEXT", "style": "TEXT"}}  # columns newer than the first release: posting time, own list of platforms, look
+ADDED = {"videos": {"due": "REAL", "only": "TEXT", "style": "TEXT", "voiced": "TEXT"}}  # columns newer than the first release: posting time, own list of platforms, look, voice lines counted
 _lock, _db = threading.RLock(), {}
 
 

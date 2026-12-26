@@ -121,3 +121,14 @@ def test_deploy_key_and_jobs_repo(site, monkeypatch):
     monkeypatch.setattr(core, "ROOT", core.DATA)  # like the installed app: no git checkout to fall back to
     assert cloud.settings() == {"branch": "main", "repo": "git@github.com:me/reel-agents.git", "git_name": "Me", "git_email": "me@users.noreply.github.com"}
     assert "deploy_key" in cloud.git_env()["GIT_SSH_COMMAND"]
+
+
+def test_being_made_screen_and_who_records_the_voice(site):
+    claim(site)
+    i = core.q("INSERT INTO ideas(channel,title,body,status) VALUES('kartoon_kannadiga','t','{}','yes')")
+    core.q("INSERT INTO videos(idea,channel,title,state,script,error,created) VALUES(?,?,?,?,?,?,1)", i, "kartoon_kannadiga", "Peta", "failed", "{}", "voice|broken file")
+    code, d = site("GET", "/api/making"); assert code == 200 and d["voice_by"] == "cloud" and d["videos"][0]["error"] == "broken file"
+    code, d = site("POST", "/api/making/1/retry"); assert code == 200 and d["videos"][0]["state"] == "voice"
+    assert site("POST", "/api/making/1/retry")[0] == 400  # already moving
+    assert site("PUT", "/api/studio", {"voice_by": "pi"})[1]["voice_by"] == "pi"
+    assert yaml.safe_load((core.DATA / "config.yaml").read_text())["voice"]["by"] == "pi"

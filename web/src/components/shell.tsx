@@ -1,5 +1,5 @@
 import * as React from "react"
-import { BotIcon, CalendarClockIcon, ClapperboardIcon, CpuIcon, LayoutDashboardIcon, LinkIcon, LogOutIcon, MenuIcon, MonitorIcon, MoonIcon, PaletteIcon, ScrollTextIcon, SettingsIcon, SparklesIcon, SunIcon, TvMinimalPlayIcon } from "lucide-react"
+import { BotIcon, CalendarClockIcon, ClapperboardIcon, CpuIcon, LayoutDashboardIcon, LinkIcon, ListChecksIcon, LogOutIcon, MenuIcon, MonitorIcon, MoonIcon, PaletteIcon, ScrollTextIcon, SettingsIcon, SparklesIcon, SunIcon, TvMinimalPlayIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { Separator } from "@/components/ui/separator"
@@ -15,6 +15,7 @@ export const NAV = [
   { path: "telegram", label: "Telegram", icon: BotIcon, step: "telegram" },
   { path: "pages", label: "Pages", icon: TvMinimalPlayIcon, step: "pages" },
   { path: "schedule", label: "Schedule", icon: CalendarClockIcon, step: null },
+  { path: "making", label: "Being made", icon: ListChecksIcon, step: null },
   { path: "styles", label: "Styles", icon: PaletteIcon, step: null },
   { path: "accounts", label: "Connections", icon: LinkIcon, step: "accounts" },
   { path: "studio", label: "Video studio", icon: ClapperboardIcon, step: "studio" },

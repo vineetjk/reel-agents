@@ -1,7 +1,8 @@
 """Hands render jobs to Claude in the cloud: files travel through your private GitHub repo, the start signal through the scheduled task's API trigger."""
 import json, os, re, shutil, subprocess
+from pathlib import Path
 import requests
-from . import core, styles
+from . import core, mix, styles
 
 
 class Wait(Exception):
@@ -53,7 +54,8 @@ def job_id(v):
     return f"{v['channel']}-{v['id']}-r{v['rev']}"
 
 
-def submit(v, c, script, scenes, duration, d):
+def submit(v, c, script, scenes, duration, d, voice_job=None):
+    """voice_job is None when this machine recorded the voice; otherwise the lines Claude in the cloud records with the ElevenLabs connector."""
     jid, cfg, r = job_id(v), core.config(), repo()
     base = settings()["branch"]  # the branch whose CLAUDE.md and studio/ the cloud follows
     git("fetch", "-q", "--depth", "1", "origin", base); git("checkout", "-q", "-f", "-B", f"job/{jid}", "FETCH_HEAD"); git("clean", "-fdq")
@@ -67,11 +69,33 @@ def submit(v, c, script, scenes, duration, d):
         (w / "style").mkdir(); job["style_refs"] = []
         for k, p in enumerate(pics, 1): shutil.copy(p, w / "style" / f"ref-{k}.jpg"); job["style_refs"].append(f"style/ref-{k}.jpg")
     (w / "job.json").write_text(json.dumps(job, ensure_ascii=False, indent=1))
-    for f in ("voice.mp3", "audio.m4a"): shutil.copy(d / f, w / f)
+    if voice_job is None:
+        for f in ("voice.mp3", "audio.m4a"): shutil.copy(d / f, w / f)
+    else:
+        job["voice"] = voice_job; job["duration"] = None
+        shutil.copy(core.ROOT / "reelagents" / "mix.py", w / "mix.py")  # the cloud mixes with the same code as this machine, whatever version its checkout has
+        job["voice"]["how"] = voice_steps()
+        (w / "voice").mkdir()
+        for x in voice_job["lines"]:  # lines recorded on an earlier try go along, so they are not paid for again
+            if mix.recorded(d, x["line"], x["want"]):
+                for ext in (".mp3", ".json"):
+                    f = mix.line_file(d, x["line"]).with_suffix(ext)
+                    if f.exists(): shutil.copy(f, w / "voice" / f.name)
+        bed = voice_job.pop("music_file", None)
+        if bed: shutil.copy(bed, w / "music.mp3")
+        (w / "job.json").write_text(json.dumps(job, ensure_ascii=False, indent=1))
     for f in ("film.json", "film.js"):
         if (d / f).exists(): shutil.copy(d / f, w / f)
     git("add", "-f", f"work/{jid}"); git("commit", "-q", "-m", f"Job {jid}"); git("push", "-q", "-f", "origin", f"job/{jid}")
     return fire(jid)
+
+
+def voice_steps():
+    """The "Recording the voice" part of CLAUDE.md, sent in the job too, in case the jobs repo's own CLAUDE.md is older than this app."""
+    f = core.ROOT / "CLAUDE.md"
+    text = f.read_text() if f.exists() else ""
+    m = re.search(r"## Recording the voice\n(.*?)(?=\n## )", text, re.S)
+    return m[1].strip() if m else "Record each line with the ElevenLabs connector, then run: python3 work/<id>/mix.py build work/<id>"
 
 
 def fire(jid):
@@ -93,6 +117,12 @@ def collect(v, d):
     if f"work/{jid}/out/result.json" not in names: return None
     get = lambda f: git("show", f"origin/{br}:work/{jid}/{f}", binary=True)
     res = json.loads(get("out/result.json"))
+    # the voice Claude recorded comes back even when the video failed, so a new try never pays for it again
+    for name in sorted(names):
+        rel = name[len(f"work/{jid}/"):] if name.startswith(f"work/{jid}/") else ""
+        if re.fullmatch(r"voice/line\d+\.(mp3|json)", rel):
+            f = d / rel; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(get(rel))
+        elif rel in ("timing.json", "voice.mp3", "audio.m4a"): (d / rel).write_bytes(get(rel))
     if res.get("ok") and f"work/{jid}/out/video.mp4" in names:
         tmp = d / "video.tmp"; tmp.write_bytes(get("out/video.mp4")); tmp.replace(d / "video.mp4")
         for f in ("film.json", "film.js"):
