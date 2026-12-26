@@ -40,7 +40,15 @@ export type Overview = {
   connections: Record<string, Record<"instagram" | "facebook" | "youtube", boolean>>
   bot: string | null
   owner: string | null
+  update: UpdateState
 }
+export type UpdateState = {
+  current: string; latest: string | null; newer: boolean; notes: string | null; url: string | null; published: string | null; checked: number | null
+  error: string | null; can_update: boolean; token_saved: boolean; busy: boolean; step: string | null; failed: string | null
+}
+export type StyleInfo = { id: string; number: number; name: string; guide: string; own: boolean; picture: "made" | "reference" | "sample"; kinds: string[] }
+export type ContentType = { id: string; label: string; style: string | null }
+export type StyleLibrary = { styles: StyleInfo[]; types: ContentType[] }
 export type Check = { id: string; label: string; why: string; ok: boolean; required: boolean; detail: string; fix: string | null }
 export type Platform = "instagram" | "facebook" | "youtube"
 export type Mode = "api" | "manual" | "off"
@@ -53,3 +61,9 @@ export type Page = {
 }
 export type Settings = Record<string, string | number | boolean | string[]>
 export type Studio = { elevenlabs: boolean; cloud_url: string; cloud_token: boolean; repo: string; branch: string; git_name: string; git_email: string; deploy_key: string | null; ready: boolean }
+
+export type OwnVideo = {
+  id: number; state: "intake" | "draft" | "ready" | "posting" | "posted" | "failed"; title: string; page: string | null; caption: string; hashtags: string[]
+  platforms: Platform[]; ai: boolean; due: number | null; due_local: string; when: string | null; slot: string | null; error: string | null
+  info: { seconds?: number; width?: number; height?: number }; still: boolean; preview: string
+}

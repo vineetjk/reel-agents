@@ -44,6 +44,20 @@ def photo(path, caption="", cid=None, buttons=None):
         return api("sendPhoto", files={"photo": (Path(path).name, f)}, timeout=120, caption=caption[:1024], reply_markup=buttons, **_place(cid))["message_id"]
 
 
+def album(paths, caption="", cid=None):
+    """Up to 10 pictures in one message; more are sent in groups of 10."""
+    paths = list(paths)
+    for g in range(0, len(paths), 10):
+        chunk = paths[g:g + 10]
+        if len(chunk) == 1: photo(chunk[0], caption if g == 0 else "", cid); continue
+        files = {f"p{i}": (Path(p).name, open(p, "rb")) for i, p in enumerate(chunk)}
+        try:
+            media = [{"type": "photo", "media": f"attach://p{i}", **({"caption": caption[:1024]} if i == 0 and g == 0 and caption else {})} for i in range(len(chunk))]
+            api("sendMediaGroup", files=files, timeout=300, media=media, **_place(cid))
+        finally:
+            for _, f in files.values(): f.close()
+
+
 def document(path, caption="", cid=None):
     with open(path, "rb") as f:
         return api("sendDocument", files={"document": (Path(path).name, f)}, timeout=600, caption=caption[:1024], **_place(cid))["message_id"]

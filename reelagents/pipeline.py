@@ -23,13 +23,24 @@ def count(cid, *states):
 def page_style(c): return styles.find(c.get("style", "")) or c.get("style") or "cartoon3d"
 
 
-def idea_style(c, idea): return idea.get("style") or page_style(c)
+def idea_style(c, idea):
+    """The owner's own pick wins, then the style they chose for this kind of video, then Claude's pick for the story, then the page's look."""
+    if idea.get("style_from") == "owner" and idea.get("style"): return idea["style"]
+    return styles.for_kind(idea.get("kind")) or idea.get("style") or page_style(c)
+
+
+def style_reason(c, idea):
+    s = idea_style(c, idea)
+    if idea.get("style_from") != "owner" and s == styles.for_kind(idea.get("kind")):
+        label = next((t["label"] for t in styles.types() if t["id"] == idea.get("kind")), idea.get("kind"))
+        return f"your style for {label.lower()} videos"
+    return idea.get("style_why") or ""
 
 
 def show_idea(c, i, idea, number=None):
-    style = idea_style(c, idea)
+    style, why = idea_style(c, idea), style_reason(c, idea)
     src = "\n".join(f"• {esc(s)}" for s in idea["sources"])
-    m = tg.say(f"💡 {str(number) + '. ' if number else ''}<b>{esc(idea['title'])}</b>\n<i>{esc(c['name'])} · {esc(idea['format'])}</i>\n\n<b>Hook:</b> {esc(idea['hook'])}\n\n{esc(idea['story'])}\n\n<b>Why now:</b> {esc(idea['why_now'])}\n<b>Style I'd use:</b> {esc(styles.name(style))}{' – ' + esc(idea['style_why']) if idea.get('style_why') else ''}\n\n{src}",
+    m = tg.say(f"💡 {str(number) + '. ' if number else ''}<b>{esc(idea['title'])}</b>\n<i>{esc(c['name'])} · {esc(idea['format'])}</i>\n\n<b>Hook:</b> {esc(idea['hook'])}\n\n{esc(idea['story'])}\n\n<b>Why now:</b> {esc(idea['why_now'])}\n<b>Style I'd use:</b> {esc(styles.name(style))}{' – ' + esc(why) if why else ''}\n\n{src}",
                c["id"], tg.keys([(f"✅ Make it in {styles.name(style)}", f"idea:yes:{i}")], [("🎨 Another style", f"idea:style:{i}"), ("✏️ Change idea", f"idea:edit:{i}"), ("❌ Skip", f"idea:no:{i}")]))
     q("UPDATE ideas SET msg=? WHERE id=?", m, i)
 
@@ -103,7 +114,7 @@ def step(v, c):
             set_video(v["id"], next_try=time.time() + 60); return False
         t = json.loads((d / "timing.json").read_text())
         bad = [res.get("error", "it reported a problem")] if not res.get("ok") else cloud.check_video(d / "video.mp4", t["duration"], cfg["video"])
-        if not bad: set_video(v["id"], state="deliver", tries=0, error=None, notes="")
+        if not bad: set_video(v["id"], state="deliver", tries=0, error=None, notes=""); styles.note_made(v["style"], d / "video.mp4")
         cloud.cleanup(v)
         if bad: raise RuntimeError("; ".join(bad))
     elif v["state"] == "deliver":  # its own step, so a dropped upload to Telegram never causes a second render

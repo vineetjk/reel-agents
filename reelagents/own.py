@@ -204,3 +204,80 @@ def due_now(chans, start, now):
         if now - v["due"] > LATE:
             if q("UPDATE videos SET state='draft' WHERE id=? AND state='ready'", v["id"]): card(v["id"], "I missed this time (the Pi was off or the page was paused). Press Change to pick a new one, or say “now”.")
         else: start(v, c)
+
+
+# ---- the setup page's Schedule screen: the same videos, with exact captions typed on the page instead of a chat ----
+def web_take(src, name):
+    """A finished upload from the setup page. It is checked in the background; the page shows its progress."""
+    import threading
+    i = q("INSERT INTO videos(channel,title,state,created) VALUES('',?,'intake',?)", Path(name).stem[:90] or "New video", time.time())
+    def run():
+        try:
+            info = prepare(src, vdir(i) / "video.mp4")
+            ff("-ss", min(1, info["seconds"] / 2), "-i", vdir(i) / "video.mp4", "-frames:v", 1, "-vf", "scale=720:-2", vdir(i) / "still.jpg")
+            set_video(i, state="draft", error=json.dumps({"seconds": round(info["seconds"]), "width": info["width"], "height": info["height"]}))
+        except Exception as e:
+            core.log("upload", repr(e)); set_video(i, state="failed", error=str(e)[:300])
+        finally: Path(src).unlink(missing_ok=True)
+    threading.Thread(target=run, daemon=True, name=f"upload-{i}").start()
+    return i
+
+
+def web_list():
+    """Your own videos (made ones have an idea) that are being checked, waiting for details, scheduled or recently posted."""
+    from .pipeline import full_caption
+    chans, out = core.channels(), []
+    rows = q("SELECT * FROM videos WHERE idea IS NULL AND (state IN ('intake','draft','ready','posting','failed') OR (state='posted' AND posted_at>?)) ORDER BY COALESCE(due, 9e12), id DESC", time.time() - 7 * 86400)
+    for v in rows:
+        s = json.loads(v["script"]) if v["script"] else {}; c = chans.get(v["channel"]) or (next(iter(chans.values())) if len(chans) == 1 else None)
+        info = {}
+        if v["state"] != "failed" and v["error"] and v["error"].startswith("{"):
+            try: info = json.loads(v["error"])
+            except ValueError: pass
+        out.append({"id": v["id"], "state": v["state"], "title": v["title"], "page": v["channel"] or None, "caption": s.get("caption", ""), "hashtags": s.get("hashtags", []),
+                    "platforms": json.loads(v["only"] or "[]"), "ai": s.get("ai", (c or {}).get("ai_label", True)), "due": v["due"], "when": when_text(v["due"]) if v["due"] else None,
+                    "due_local": f"{datetime.fromtimestamp(v['due'], core.now().tzinfo):%Y-%m-%dT%H:%M}" if v["due"] else "",
+                    "slot": when_text(next_free(c, v["id"])) if c and v["state"] == "draft" and not v["due"] else None, "error": v["error"] if v["state"] == "failed" else None,
+                    "info": info, "still": (vdir(v["id"]) / "still.jpg").exists(), "preview": full_caption(c, {"caption": s.get("caption", ""), "hashtags": s.get("hashtags", []), "ai": s.get("ai", True)}) if c and s else ""})
+    return out
+
+
+def web_set(i, body):
+    """Exact caption and hashtags as typed; no Claude in between. The video stays a draft until it is scheduled."""
+    v = one("SELECT * FROM videos WHERE id=? AND idea IS NULL AND state IN ('draft','ready')", i)
+    if not v: raise ValueError("That video has already moved on.")
+    chans = core.channels(); cid = body.get("page") or v["channel"]
+    if cid not in chans: raise ValueError("Choose a page.")
+    c = chans[cid]; caption = str(body.get("caption") or "").strip()
+    if not caption: raise ValueError("Write a caption.")
+    tags = [t if t.startswith("#") else "#" + t for t in (body.get("hashtags") if isinstance(body.get("hashtags"), list) else str(body.get("hashtags") or "").replace(",", " ").split()) if t.strip("#")][:30]
+    use = [p for p in PLATFORMS if p in (body.get("platforms") or [])]
+    if not use: raise ValueError("Choose at least one place to post.")
+    off = [p for p in use if p not in on(c)]
+    if off: raise ValueError(f"{', '.join(off)} is turned off for {c['name']}. Turn it on in Pages first.")
+    due = read_time(str(body.get("when") or "").strip(), core.now())
+    title = str(body.get("title") or v["title"]).strip()[:120] or caption.split("\n")[0][:90]
+    old = json.loads(v["script"]) if v["script"] else {}
+    sc = {"scenes": [], "english": "", "doubts": [], **old, "title": title, "youtube_title": title[:95], "caption": caption[:2100], "hashtags": tags, "ai": bool(body.get("ai", c.get("ai_label", True)))}
+    q("UPDATE videos SET channel=?, title=?, due=?, only=?, script=? WHERE id=?", cid, title, due, json.dumps(use), json.dumps(sc, ensure_ascii=False), i)
+    if v["state"] == "ready":  # already scheduled: keep it scheduled, at the new time
+        q("UPDATE videos SET due=? WHERE id=?", due or booked(v, c), i)
+
+
+def web_schedule(i):
+    v = one("SELECT * FROM videos WHERE id=? AND idea IS NULL AND state='draft'", i)
+    if not v: raise ValueError("That video has already moved on.")
+    if not v["script"] or not v["channel"]: raise ValueError("Save a page and caption first.")
+    due = v["due"] or next_free(core.channels()[v["channel"]], i)
+    if not q("UPDATE videos SET state='ready', due=?, ready_at=? WHERE id=? AND state='draft'", due, time.time(), i): raise ValueError("That video has already moved on.")
+    try: tg.say(f"📅 <b>#{i} {esc(v['title'])}</b> is scheduled for {when_text(due)} (from the setup page).", v["channel"])
+    except Exception as e: core.log("schedule", repr(e))
+    return when_text(due)
+
+
+def web_unschedule(i):
+    if not q("UPDATE videos SET state='draft' WHERE id=? AND idea IS NULL AND state='ready'", i): raise ValueError("That video has already moved on.")
+
+
+def web_drop(i):
+    if not q("UPDATE videos SET state='dropped' WHERE id=? AND idea IS NULL AND state IN ('draft','ready','failed')", i): raise ValueError("That video has already moved on.")

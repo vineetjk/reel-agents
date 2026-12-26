@@ -164,7 +164,8 @@ def overview():
         {"id": "accounts", "title": "Instagram, Facebook and YouTube", "done": any(any(v.values()) for v in conn.values()), "optional": True},
         {"id": "studio", "title": "Video studio", "done": core.studio(), "optional": True},
     ]
-    return {"version": __version__, "system": core.system(), "data_dir": str(core.DATA), "addresses": addresses(),
+    from . import updates
+    return {"version": __version__, "system": core.system(), "data_dir": str(core.DATA), "addresses": addresses(), "update": updates.state(),
             "agents": {"running": _state["agents"], "since": _state["since"]}, "steps": steps, "claude": cl, "connections": conn,
             "bot": core.kv("bot_name"), "owner": core.kv("owner_name")}
 
@@ -538,8 +539,102 @@ route("DELETE", "/api/studio/(elevenlabs|cloud)")(lambda h, m, b: studio_forget(
 route("POST", "/api/studio/deploy-key")(lambda h, m, b: deploy_key())
 route("POST", "/api/studio/check")(lambda h, m, b: studio_check())
 route("POST", "/api/agents/restart")(lambda h, m, b: (restart(), {"restarting": True})[1])
-route("GET", "/api/styles")(lambda h, m, b: [{"id": k, "name": v[0]} for k, v in __import__("reelagents.styles", fromlist=["STYLES"]).STYLES.items()])
+route("GET", "/api/styles")(lambda h, m, b: styles_get())
+route("PUT", r"/api/styles/types/([a-z0-9_]{1,30})")(lambda h, m, b: _styles_do(lambda: __import__("reelagents.styles", fromlist=["x"]).set_type(m[1], b.get("style") or None)))
+route("POST", "/api/styles/types")(lambda h, m, b: _styles_do(lambda: __import__("reelagents.styles", fromlist=["x"]).add_type(b.get("label", ""))))
+route("DELETE", r"/api/styles/types/([a-z0-9_]{1,30})")(lambda h, m, b: _styles_do(lambda: __import__("reelagents.styles", fromlist=["x"]).remove_type(m[1])))
+route("DELETE", r"/api/styles/(my_[a-z0-9_]{1,30})")(lambda h, m, b: _styles_do(lambda: __import__("reelagents.styles", fromlist=["x"]).delete_own(m[1])))
+route("GET", "/api/videos")(lambda h, m, b: _own().web_list())
+route("PUT", r"/api/videos/(\d+)")(lambda h, m, b: _own_do(lambda: _own().web_set(int(m[1]), b)))
+route("POST", r"/api/videos/(\d+)/schedule")(lambda h, m, b: _own_do(lambda: _own().web_schedule(int(m[1]))))
+route("POST", r"/api/videos/(\d+)/unschedule")(lambda h, m, b: _own_do(lambda: _own().web_unschedule(int(m[1]))))
+route("DELETE", r"/api/videos/(\d+)")(lambda h, m, b: _own_do(lambda: _own().web_drop(int(m[1]))))
+route("GET", "/api/update")(lambda h, m, b: _updates().state())
+route("POST", "/api/update/check")(lambda h, m, b: _updates().check(force=True))
+route("POST", "/api/update/apply")(lambda h, m, b: _update_apply(b))
+route("PUT", "/api/update/token")(lambda h, m, b: _update_token(b))
+route("DELETE", "/api/update/token")(lambda h, m, b: _updates().forget_token())
 route("GET", "/api/logs")(lambda h, m, b: {"lines": [{"t": t, "text": x} for t, x in core.recent_logs()[-200:]]})
+
+
+def styles_get():
+    from . import styles
+    lib, nums = styles.library(), {k: n for n, k in styles.numbered()}
+    return {"styles": [{"id": k, "number": nums[k], "name": n, "guide": g, "own": styles.is_own(k), "picture": styles.picture_kind(k), "kinds": styles.kinds(k)} for k, (n, g) in lib.items()],
+            "types": styles.types()}
+
+
+def _styles_do(f):
+    try: f()
+    except ValueError as e: raise Problem(str(e)) from None
+    return styles_get()
+
+
+def _own():
+    from . import own
+    return own
+
+
+def _own_do(f):
+    try: f()
+    except ValueError as e: raise Problem(str(e)) from None
+    return _own().web_list()
+
+
+@route("GET", r"/api/videos/(\d+)/still")
+def _video_still(h, m, b):
+    f = core.DATA / "videos" / m[1] / "still.jpg"
+    if not f.exists(): raise Problem("No picture yet.")
+    h.send(200, f.read_bytes(), "image/jpeg", {"Cache-Control": "no-cache"})
+
+
+UPLOAD_LIMIT = 2_000_000_000
+
+
+def upload(h):
+    """PUT /api/videos/upload: the raw video file, its name in X-Name. Streams to disk, then the video is checked in the background."""
+    from urllib.parse import unquote
+    own = _own(); n = int(h.headers.get("Content-Length") or 0)
+    if not 0 < n <= UPLOAD_LIMIT: return h.json(413, {"error": "That file is empty or over 2 GB."})
+    if shutil.disk_usage(core.DATA).free < 3 * n + 500_000_000: return h.json(507, {"error": "This machine doesn't have enough free space for that."})
+    name = unquote(h.headers.get("X-Name", ""))[:200]
+    try: dest = own.new_name(name)
+    except ValueError as e: return h.json(415, {"error": str(e)})
+    part = core.DATA / "uploads" / (dest.name + ".part"); part.parent.mkdir(parents=True, exist_ok=True); left = n
+    try:
+        with open(part, "wb") as o:
+            while left:
+                chunk = h.rfile.read(min(left, 1 << 20))
+                if not chunk: raise ConnectionError("the upload stopped early")
+                o.write(chunk); left -= len(chunk)
+    except Exception:
+        part.unlink(missing_ok=True); raise
+    final = part.with_name(dest.name); part.replace(final)
+    h.json(200, {"id": own.web_take(final, name), "videos": own.web_list()})
+
+
+def _updates():
+    from . import updates
+    return updates
+
+
+def _update_apply(b):
+    try: return _updates().apply(str(b.get("version") or ""))
+    except ValueError as e: raise Problem(str(e)) from None
+
+
+def _update_token(b):
+    try: return _updates().save_token(b.get("token"))
+    except ValueError as e: raise Problem(str(e)) from None
+
+
+@route("GET", r"/api/styles/([a-z0-9_]{1,40})/picture")
+def _style_picture(h, m, b):
+    from . import styles
+    if m[1] not in styles.library(): raise Problem("No such style.")
+    f = styles.preview(m[1])
+    if not f: raise Problem("No picture.")
+    h.send(200, Path(f).read_bytes(), "image/jpeg", {"Cache-Control": "no-cache"})
 
 
 @route("GET", "/api/session", public=True)
@@ -624,6 +719,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def api(self):
         path = urlparse(self.path).path
+        if path == "/api/videos/upload" and self.command == "PUT":  # the one route that takes a raw file instead of JSON
+            o = self.headers.get("Origin")
+            if self.headers.get("X-Reel") != "1" or (o and urlparse(o).netloc != self.headers.get("Host")): return self.json(403, {"error": "Refused."})
+            if not self.signed_in(): return self.json(401, {"error": "Please sign in."})
+            try: upload(self)
+            except (BrokenPipeError, ConnectionResetError, ConnectionError): pass
+            except Exception as e: core.log("upload", repr(e)); self.json(500, {"error": "Something went wrong on this machine. The log has the details."})
+            return
         if self.command != "GET":
             # Cross-site forms can't set this header or send JSON without a CORS preflight, which this server never allows.
             if self.headers.get("X-Reel") != "1" or not (self.headers.get("Content-Type") or "").startswith("application/json"): return self.json(403, {"error": "Refused."})
@@ -682,6 +785,8 @@ def serve():
     except OSError as e: sys.exit(f"The setup page can't use port {port()}: {e}. Set another with REEL_PORT=8091.")
     core.log(f"Reel agents {__version__}. Data folder: {core.DATA}")
     core.log("Setup page: " + setup_url() + ("" if claimed() else "  (first visit: this address holds your one-time setup code)"))
+    from . import updates
+    updates.watch()
     if agents_ready(): start_agents()
     else: core.log("Waiting for setup: pair Telegram on the setup page to start the agents.")
     threading.Event().wait()
