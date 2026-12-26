@@ -7,12 +7,21 @@ A video job works only inside `work/<id>/`. Never touch `reelagents/`, `studio/`
 1. `git fetch origin job/<id> && git checkout -B claude/<id> origin/job/<id>`
 2. `[ -d studio/node_modules ] || npm ci --prefix studio`; if `ffmpeg` is missing, `apt-get update && apt-get install -y ffmpeg`.
 3. Read `work/<id>/job.json`: page look and cast, the chosen `style` and its `style_guide`, `notes`, and each scene's `narration`, `visual`, `speaker`, `start`, `end`.
-   The narration is approved and already voiced: never change its words, order or timing. If `work/<id>/film.json` or `film.js` is there, this is a revision: change only what `notes` asks for.
+   The narration is approved: never change its words or order. If `job.json` has `"voice": {"by": "cloud"}`, record it first ("Recording the voice" below), which also sets every `start`, `end` and `duration`; otherwise it is already voiced and timed. If `work/<id>/film.json` or `film.js` is there, this is a revision: change only what `notes` asks for.
 4. Direct the film (below), then `node studio/render.mjs work/<id> --sheet` and **look at** `out/sheet.jpg`.
    Check: does every scene show what its narration says, is anyone cropped, floating or overlapping, is text readable, do the shots vary? Fix and look again until it is right.
 5. `node studio/render.mjs work/<id>` in the background, polling it (it can take several minutes). It is resumable; after a fix use `--scene 2,3` or `--fresh`.
 6. Look at 3 stills from `out/video.mp4`, then write `out/result.json`: `{"ok":true,"summary":"one line"}`. If you cannot finish: `{"ok":false,"error":"why"}` and still push.
-7. Commit `film.json`/`film.js`, `out/video.mp4`, `out/sheet.jpg`, `out/result.json` with `git add -f`, as the author in `job.json` → `author` (`git -c user.name=… -c user.email=… commit`), with no co-author or tool lines. Then `git push -f origin claude/<id>`. Open no pull request. Keep the video under 48 MB.
+7. Commit `film.json`/`film.js`, `out/video.mp4`, `out/sheet.jpg`, `out/result.json` (and, for a job you voiced, `job.json`, `voice/`, `voice.mp3`, `audio.m4a`, `timing.json`) with `git add -f`, as the author in `job.json` → `author` (`git -c user.name=… -c user.email=… commit`), with no co-author or tool lines. Then `git push -f origin claude/<id>`. Open no pull request. Keep the video under 48 MB.
+
+## Recording the voice
+Only when `job.json` → `voice.by` is `cloud`. Use the ElevenLabs connector; nothing else may make the voice.
+1. `python3 work/<id>/mix.py todo work/<id>` lists the lines still to record (a line recorded on an earlier try is kept and never paid for again). For each one:
+   - call the connector's `creative_generate_speech` once with `prompt` = the line's `text` exactly, `voice_id` = its `voice_id`, `model_id` = `voice.model`, `generations_count` = 1. If `voice.language_code` is set, look at `creative_get_model_schema` for that model and pass the language in `model_parameters` if it offers one.
+   - wait for it with `creative_get_flow_run_status` (its `flow_id` and `session_ids`), then `creative_get_generations` for the take's `full_res_url`, and download it: `curl -sSfL -o work/<id>/voice/line<N>.mp3 "<url>"` (N is the line's `line`).
+   - `python3 work/<id>/mix.py check work/<id>/voice/line<N>.mp3`. Only if it says the file is unusable, generate that one line once more.
+2. `python3 work/<id>/mix.py build work/<id>` mixes the lines with `music.mp3`, writes `voice.mp3`, `audio.m4a` and `timing.json`, and puts `start`, `end`, `words` and `duration` into `job.json`. If it says the voice-over is too long, stop and report it.
+3. If the connector is missing, refuses, or a download is blocked, write `{"ok":false,"error":"voice: <what happened>"}` and still commit and push whatever `voice/` holds.
 
 ## Two ways to direct
 **Default style `cartoon3d`: write `film.json`.** One entry per job scene, same order.

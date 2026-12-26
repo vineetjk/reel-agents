@@ -13,7 +13,7 @@ import { useAction, useApi } from "@/lib/hooks"
 
 export function StudioPage({ refresh }: { refresh: () => void }) {
   const st = useApi<Studio>("/api/studio")
-  const [f, setF] = React.useState({ elevenlabs: "", cloud_url: "", cloud_token: "", repo: "", branch: "", git_name: "", git_email: "" })
+  const [f, setF] = React.useState({ voice_by: "", elevenlabs: "", cloud_url: "", cloud_token: "", repo: "", branch: "", git_name: "", git_email: "" })
   const [checks, setChecks] = React.useState<{ id: string; ok: boolean; message: string }[] | null>(null)
   const { busy, run } = useAction()
   React.useEffect(() => { if (st.data) setF(x => ({ ...x, cloud_url: st.data!.cloud_url, repo: st.data!.repo, branch: st.data!.branch, git_name: st.data!.git_name, git_email: st.data!.git_email })) }, [st.data])
@@ -27,14 +27,22 @@ export function StudioPage({ refresh }: { refresh: () => void }) {
   const s = st.data
   return (
     <div className="grid grid-cols-1 gap-6">
-      <PageHeader title="Video studio" description="Optional. Only needed if the agents should make videos for you: voices come from ElevenLabs on this machine, and Claude in the cloud draws and renders. Scheduling your own videos works without any of this."
+      <PageHeader title="Video studio" description="Optional. Only needed if the agents should make videos for you: Claude in the cloud records the voice with ElevenLabs, then draws and renders. Scheduling your own videos works without any of this."
         action={s.ready ? <Badge variant="success" className="h-7 px-2.5">Ready</Badge> : <Badge variant="secondary" className="h-7 px-2.5">Not set up</Badge>} />
 
       <Card>
-        <CardHeader><CardTitle>ElevenLabs voice</CardTitle><CardDescription>Use a plan that allows commercial use. The key is at elevenlabs.io under Developers › API keys.</CardDescription></CardHeader>
-        <CardContent>
+        <CardHeader><CardTitle>ElevenLabs voice</CardTitle><CardDescription>Use a plan that allows commercial use. Choose who records each video's voice.</CardDescription></CardHeader>
+        <CardContent className="grid gap-5">
+          <div role="radiogroup" aria-label="Who records the voice" className="grid gap-2 sm:grid-cols-2">
+            {([["cloud", "Claude in the cloud", "Uses the ElevenLabs connector on your Claude routine. No key needed here."], ["pi", "This machine", "Uses the ElevenLabs key below. Also lists your voices with /voices."]] as const).map(([id, title, hint]) => (
+              <button key={id} type="button" role="radio" aria-checked={s.voice_by === id} disabled={!!busy} onClick={() => s.voice_by !== id && put("by", { voice_by: id } as Partial<typeof f>, id === "cloud" ? "Claude in the cloud records the voice now." : "This machine records the voice now.")}
+                className={`rounded-lg border p-3 text-left text-sm transition-colors ${s.voice_by === id ? "border-primary bg-primary/5" : "hover:bg-muted/60"}`}>
+                <div className="font-medium">{title}</div><div className="text-muted-foreground mt-0.5">{hint}</div>
+              </button>
+            ))}
+          </div>
           <form onSubmit={e => { e.preventDefault(); put("el", { elevenlabs: f.elevenlabs }, "ElevenLabs key saved.") }} className="grid gap-3">
-            <Field label="API key" htmlFor="el"><SecretInput id="el" value={f.elevenlabs} onChange={e => setF({ ...f, elevenlabs: e.target.value })} saved={s.elevenlabs} /></Field>
+            <Field label={s.voice_by === "pi" ? "API key" : "API key (optional)"} hint="At elevenlabs.io under Developers › API keys. Needed only when this machine records the voice, and for /voices and music beds." htmlFor="el"><SecretInput id="el" value={f.elevenlabs} onChange={e => setF({ ...f, elevenlabs: e.target.value })} saved={s.elevenlabs} /></Field>
             <div className="flex flex-wrap gap-2">
               <Button type="submit" disabled={!f.elevenlabs || !!busy}>{busy === "el" && <Spinner />}Save key</Button>
               {s.elevenlabs && <Button type="button" variant="ghost" onClick={() => forget("elevenlabs")} disabled={!!busy}><TrashIcon />Remove</Button>}
@@ -70,7 +78,7 @@ export function StudioPage({ refresh }: { refresh: () => void }) {
         <CardHeader><CardTitle>Claude in the cloud</CardTitle><CardDescription>A scheduled task with an API trigger renders each video.</CardDescription></CardHeader>
         <CardContent className="grid gap-5">
           <Steps>
-            <li>At <Ext href="https://claude.ai/code/routines">claude.ai/code/routines</Ext> create a scheduled task. Prompt: the text of <code className="text-foreground">deploy/ROUTINE_PROMPT.txt</code>. Repository: the jobs repo only.</li>
+            <li>At <Ext href="https://claude.ai/code/routines">claude.ai/code/routines</Ext> create a scheduled task. Prompt: the text of <code className="text-foreground">deploy/ROUTINE_PROMPT.txt</code>. Repository: the jobs repo only. Connectors: add ElevenLabs, so Claude can record the voice. If the routine's network is limited, it must be able to download from ElevenLabs.</li>
             <li>Environment: a new one, with <code className="text-foreground">deploy/cloud-setup.sh</code> as its setup script. Remove all connectors.</li>
             <li>Trigger: API, with no schedule. Copy the Fire URL and token (the token is shown once).</li>
           </Steps>

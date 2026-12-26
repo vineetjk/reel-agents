@@ -1,7 +1,7 @@
 """Telegram: buttons, commands and plain messages. Everyone except the owner is ignored."""
 import json, re, time
 from concurrent.futures import ThreadPoolExecutor
-from . import apptools, assistant, brain, core, desktop, own, pipeline as pl, styles, stylelab, telegram as tg, voice, web
+from . import apptools, assistant, brain, core, desktop, own, pipeline as pl, progress, styles, stylelab, telegram as tg, voice, web
 from .core import one, q
 from .telegram import esc
 
@@ -23,6 +23,7 @@ Shortcuts, if you like them:
 <b>Pages and studio</b>
 /ideas – find ideas now
 /queue – what is being made and what is ready
+/video 12 – where video 12 is, step by step, with Claude's cloud run
 /status – all pages at a glance
 /post 12 – post video 12 now
 /pause and /resume – stop or start a page
@@ -44,7 +45,8 @@ def status():
 
 def queue(cid=None):
     rows = q("SELECT * FROM videos WHERE state NOT IN ('posted','dropped') ORDER BY channel, COALESCE(due, ready_at, 9e12), id")
-    return "\n".join(f"#{v['id']} {esc(v['title'])} – {pl.LABEL[v['state']]}{' at ' + own.when_text(v['due']) if v['due'] else ''}" for v in rows if not cid or v["channel"] == cid) or "The pipeline is empty. Send /ideas."
+    out = [f"#{v['id']} {esc(v['title'])} – {pl.LABEL[v['state']]}{' at ' + own.when_text(v['due']) if v['due'] else ''}{' ⚠️' if progress.problem(v) else ''}" for v in rows if not cid or v["channel"] == cid]
+    return ("\n".join(out) + ("\n\n/video and a number shows each step, the problem if there is one, and Claude's run." if any(v["idea"] is not None for v in rows) else "")) if out else "The pipeline is empty. Send /ideas."
 
 
 def pick(cid, thread=None):
@@ -156,6 +158,8 @@ def set_voice(args):
 
 
 def voices():
+    if not core.secrets().get("elevenlabs"):
+        return tg.say("I need your ElevenLabs key to list voices (setup page › Video studio). Or copy a voice ID from elevenlabs.io › Voices and send /voice page cast VOICE_ID.")
     r = voice.requests.get(voice.API + "/voices", headers={"xi-api-key": core.secrets()["elevenlabs"]}, timeout=60); r.raise_for_status()
     tg.say("\n".join(f"{esc(v['name'])}: <code>{v['voice_id']}</code>" for v in r.json()["voices"][:60]) or "No voices yet. Add some in ElevenLabs first.")
 
@@ -214,6 +218,11 @@ def on_message(m):
             if len(args) > 1 and args[0].isdigit(): background(own.plan, int(args[0]), rest.split(None, 1)[1])
             else: tg.say("Send it like this: /edit 12 tomorrow 8pm, only Instagram")
         elif cmd == "queue": tg.say(queue())
+        elif cmd == "video":
+            v = one("SELECT * FROM videos WHERE id=?", int(args[0])) if args and args[0].isdigit() else None
+            if v and v["idea"] is not None: progress.update(v["id"], fresh=True)
+            elif v: tg.say(f"#{v['id']} is one of your own videos: the Schedule screen on the setup page shows it.")
+            else: tg.say("Send /video and a number. /queue shows them.")
         elif cmd == "ideas":
             for x in ([c] if c else core.channels().values()):
                 tg.say("🔎 Looking for ideas. This takes a few minutes.", x["id"]); background(pl.find_ideas, x, cid=x["id"])
@@ -282,10 +291,8 @@ def on_button(data):
         if act in ("when", "style") and v["state"] not in ("review", "draft", "ready"): return "Already handled"
         if act == "when": core.set_kv("waiting", ["own", i]); tg.say(f"When should #{i} go out? For example: <i>tomorrow 8pm</i>. You can change the caption or platforms in the same message. (/cancel to leave it)", v["channel"]); return ""
         if act == "style": show_styles("vstyle", i, v["channel"], v["title"]); return ""
-        if act == "drop": return "Dropped" if q("UPDATE videos SET state='dropped' WHERE id=? AND state IN ('review','script_review','ready','failed')", i) else "Already handled"
-        if act == "retry":
-            back = (v["error"] or "").split("|")[0]
-            return "Trying again" if back in pl.ACTIVE and q("UPDATE videos SET state=?, tries=0, next_try=0, rev=rev+1 WHERE id=? AND state='failed'", "submit" if back == "cloud" else back, i) else "Already handled"
+        if act == "drop": return "Dropped" if pl.drop(i) else "Already handled"
+        if act == "retry": return "Trying again" if pl.retry(i) else "Already handled"
         core.set_kv("waiting", [act, i]); tg.say(f"What should change in the {'picture' if act == 'pic' else 'words'} of #{i}? (/cancel to leave it)", v["channel"]); return ""
     if kind == "post":
         i, p = int(key), rest[0]
@@ -304,7 +311,7 @@ def on_button(data):
 
 def menu():
     """Fills the list Telegram shows when you type /."""
-    tg.api("setMyCommands", commands=[{"command": k, "description": d} for k, d in (("make", "One line in, video ideas out"), ("styles", "Pictures of every look"), ("newstyle", "Teach me a new look"), ("types", "Look for each kind of video"), ("queue", "What is scheduled and in the works"), ("upload", "Link for a big video"),
+    tg.api("setMyCommands", commands=[{"command": k, "description": d} for k, d in (("make", "One line in, video ideas out"), ("styles", "Pictures of every look"), ("newstyle", "Teach me a new look"), ("types", "Look for each kind of video"), ("queue", "What is scheduled and in the works"), ("video", "Where one video is, step by step"), ("upload", "Link for a big video"),
            ("stop", "Stop Claude's answer or task"), ("new", "Fresh Claude conversation"), ("screen", "See the Pi's desktop"), ("ideas", "Find video ideas"), ("status", "All pages at a glance"), ("help", "How this works"))])
 
 

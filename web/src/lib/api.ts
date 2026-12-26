@@ -60,7 +60,13 @@ export type Page = {
   problems: string[]; accounts: Record<Platform, string | null>; yaml: string
 }
 export type Settings = Record<string, string | number | boolean | string[]>
-export type Studio = { elevenlabs: boolean; cloud_url: string; cloud_token: boolean; repo: string; branch: string; git_name: string; git_email: string; deploy_key: string | null; ready: boolean }
+export type Studio = { elevenlabs: boolean; cloud_url: string; cloud_token: boolean; repo: string; branch: string; git_name: string; git_email: string; deploy_key: string | null; ready: boolean; voice_by: "cloud" | "pi" }
+
+export type MadeStep = { label: string; status: "done" | "now" | "you" | "warn" | "failed" | "wait"; note: string }
+export type MadeVideo = {
+  id: number; title: string; page: string; style: string; state: string; steps: MadeStep[]; error: string | null; tries: number
+  next_try: number | null; session: string | null; can_retry: boolean; can_drop: boolean; created: number
+}
 
 export type OwnVideo = {
   id: number; state: "intake" | "draft" | "ready" | "posting" | "posted" | "failed"; title: string; page: string | null; caption: string; hashtags: string[]

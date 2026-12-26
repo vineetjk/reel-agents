@@ -8,6 +8,7 @@ import { ActivityPage } from "@/pages/activity"
 import { Login, Welcome } from "@/pages/auth"
 import { ClaudePage } from "@/pages/claude"
 import { MachinePage } from "@/pages/machine"
+import { MakingPage } from "@/pages/making"
 import { OverviewPage } from "@/pages/overview"
 import { PagesPage } from "@/pages/pages"
 import { SettingsPage } from "@/pages/settings"
@@ -42,6 +43,7 @@ export default function App() {
     telegram: <TelegramPage overview={overview} refresh={refresh} />,
     pages: <PagesPage refresh={refresh} />,
     schedule: <SchedulePage />,
+    making: <MakingPage />,
     styles: <StylesPage />,
     accounts: <AccountsPage refresh={refresh} />,
     studio: <StudioPage refresh={refresh} />,

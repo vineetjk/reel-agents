@@ -1,7 +1,7 @@
 """Moves each approved idea along: script -> voice -> submit -> cloud -> review -> ready -> posted."""
 import json, shutil, time
 from datetime import datetime, timedelta
-from . import brain, cloud, core, own, publish, styles, telegram as tg, voice, web
+from . import brain, cloud, core, own, progress, publish, styles, telegram as tg, voice, web
 from .core import q, one, set_video, vdir
 from .telegram import esc
 
@@ -76,8 +76,33 @@ def approve_idea(i, style=None):
     x = one("SELECT * FROM ideas WHERE id=?", i)
     style = style or idea_style(core.channels()[x["channel"]], json.loads(x["body"]))
     n = q("INSERT INTO videos(idea,channel,title,state,style,created) VALUES(?,?,?,?,?,?)", i, x["channel"], x["title"], "script", style, time.time())
-    tg.say(f"🎬 Making <b>#{n} {esc(x['title'])}</b> in {esc(styles.name(style))}. I'll send you the video when it is ready.", x["channel"])
+    progress.update(n)  # one message that shows each step as it happens; /video shows it again
     return True
+
+
+def drop(i):
+    """Drops a video that is waiting for you, stopped, or still being made. A cloud run already started finishes, but nothing comes of it."""
+    v = one("SELECT * FROM videos WHERE id=?", i)
+    ok = q("UPDATE videos SET state='dropped' WHERE id=? AND state IN ('review','script_review','ready','failed','script','voice','submit','cloud')", i)
+    if ok:
+        if v and v["state"] == "cloud":
+            try: cloud.cleanup(v)
+            except Exception as e: core.log("drop", i, repr(e))
+        progress.update(i)
+    return bool(ok)
+
+
+def retry(i):
+    """Picks a video up where it stopped, keeping its script and every voice line already made. Also "try now" for a video waiting to try again."""
+    v = one("SELECT * FROM videos WHERE id=?", i)
+    if not v: return False
+    if v["state"] == "failed":
+        back = (v["error"] or "").split("|")[0]
+        ok = back in ACTIVE and q("UPDATE videos SET state=?, tries=0, next_try=0, rev=rev+1 WHERE id=? AND state='failed'", "submit" if back == "cloud" else back, i)
+    else:
+        ok = v["state"] in ("script", "voice", "submit", "cloud", "deliver") and v["next_try"] > time.time() and q("UPDATE videos SET next_try=0 WHERE id=? AND state=?", i, v["state"])
+    if ok: progress.update(i)
+    return bool(ok)
 
 
 def wants_ideas(c):
@@ -100,27 +125,48 @@ def step(v, c):
                tg.keys([("✅ Record it", f"script:yes:{v['id']}"), ("✏️ Change", f"vid:words:{v['id']}")]) if ask else None)
         set_video(v["id"], script=json.dumps(s, ensure_ascii=False), title=s["title"], notes="", state="script_review" if ask else "voice", tries=0)
     elif v["state"] == "voice":
-        s = json.loads(v["script"]); scenes, dur, _ = voice.speak(c, s, d)
-        (d / "timing.json").write_text(json.dumps({"scenes": scenes, "duration": dur}, ensure_ascii=False))
-        set_video(v["id"], state="submit", tries=0)
+        s = json.loads(v["script"]); (d / "timing.json").unlink(missing_ok=True)
+        if voice.by() == "cloud": voice.plan_cloud(c, s, d)  # Claude in the cloud records it; here only the voices and this month's limit are checked
+        else:
+            scenes, dur, _ = voice.speak(c, s, d)
+            (d / "timing.json").write_text(json.dumps({"scenes": scenes, "duration": dur}, ensure_ascii=False))
+        set_video(v["id"], state="submit", tries=0, error=None)
     elif v["state"] == "submit":
         if one("SELECT COUNT(*) n FROM videos WHERE state='cloud'")["n"] >= cfg["render"]["parallel"]: return False
-        t = json.loads((d / "timing.json").read_text())
-        url = cloud.submit(v, c, json.loads(v["script"]), t["scenes"], t["duration"], d)
+        s, tf = json.loads(v["script"]), d / "timing.json"
+        if voice.by() == "pi" and not tf.exists(): set_video(v["id"], state="voice"); return True  # switched to this machine before the voice was made
+        if tf.exists() and (voice.by() == "pi" or not voice.todo(c, s, d)):  # the voice is done: only the drawing goes to the cloud
+            t = json.loads(tf.read_text()); url = cloud.submit(v, c, s, t["scenes"], t["duration"], d)
+        else:
+            left = voice.plan_cloud(c, s, d)
+            job = {"by": "cloud", "model": cfg["voice"]["model"], "language_code": c.get("language_code"), "lines": voice.lines(c, s), "to_record": [x["line"] for x in left],
+                   "music_file": voice.music(c, cfg["voice"]["music_model"])}
+            url = cloud.submit(v, c, s, s["scenes"], None, d, voice_job=job)
         set_video(v["id"], state="cloud", session=url, submitted=time.time())
     elif v["state"] == "cloud":
         res = cloud.collect(v, d)
         if res is None:
             if time.time() - v["submitted"] > cfg["render"]["timeout_min"] * 60: raise RuntimeError("Claude cloud did not send the video in time")
             set_video(v["id"], next_try=time.time() + 60); return False
-        t = json.loads((d / "timing.json").read_text())
-        bad = [res.get("error", "it reported a problem")] if not res.get("ok") else cloud.check_video(d / "video.mp4", t["duration"], cfg["video"])
+        count_voice(v, c, json.loads(v["script"]), d)
+        tf = d / "timing.json"
+        if res.get("ok") and not tf.exists(): bad = ["Claude in the cloud sent no timing.json, so the voice timing is unknown"]
+        else: bad = [res.get("error", "it reported a problem")] if not res.get("ok") else cloud.check_video(d / "video.mp4", json.loads(tf.read_text())["duration"], cfg["video"])
         if not bad: set_video(v["id"], state="deliver", tries=0, error=None, notes=""); styles.note_made(v["style"], d / "video.mp4")
         cloud.cleanup(v)
         if bad: raise RuntimeError("; ".join(bad))
     elif v["state"] == "deliver":  # its own step, so a dropped upload to Telegram never causes a second render
         show_review(v); set_video(v["id"], state="review", tries=0)
     return True
+
+
+def count_voice(v, c, script, d):
+    """Adds the lines Claude recorded in the cloud to this month's voice use, once each."""
+    seen = set(json.loads(v.get("voiced") or "[]")); new = []
+    for x in voice.lines(c, script):
+        k = json.dumps(x["want"], sort_keys=True, ensure_ascii=False)
+        if k not in seen and voice.mix.recorded(d, x["line"], x["want"]): new.append(k); core.use(c["id"], "voice", len(x["text"]))
+    if new: set_video(v["id"], voiced=json.dumps(sorted(seen | set(new)), ensure_ascii=False))
 
 
 def show_review(v):
@@ -151,8 +197,9 @@ def work_once():
                 set_video(v["id"], tries=n, next_try=time.time() + 300 * n, error=str(e)[:500], **again)
             else:
                 set_video(v["id"], state="failed", error=v["state"] + "|" + str(e)[:500])
-                tg.say(f"⚠️ <b>#{v['id']} {esc(v['title'])}</b> stopped after 3 tries while {LABEL[v['state']]}.\n<i>{esc(str(e)[:400])}</i>" + (f"\n{esc(v['session'])}" if v["session"] else ""), c["id"],
-                       tg.keys([("🔁 Try again", f"vid:retry:{v['id']}"), ("🗑 Drop", f"vid:drop:{v['id']}")]))
+                progress.update(v["id"], fresh=True)  # a new message, so you are told, with Try again and Drop
+                continue
+        progress.update(v["id"])
     for c in chans.values():
         if wants_ideas(c):
             try: find_ideas(c); moved = True
@@ -193,7 +240,7 @@ def start_posting(v, c):
         tg.video(f, f"📤 Time to post #{v['id']} yourself on: {', '.join(m)}\nTitle: {s['youtube_title']}", c["id"], tg.keys(*[[(f"✅ Posted on {p}", f"post:sent:{v['id']}:{p}")] for p in m]), size=(1080, 1920) if s["scenes"] else None)
         if small: tg.say(f"That is a small copy. Get the full video on your home Wi-Fi: {web.link('down', v['id'], 24 * 60)}", c["id"])
         tg.say(f"<code>{esc(full_caption(c, s))}</code>", c["id"])
-    finish(v["id"])
+    finish(v["id"]); progress.update(v["id"])
 
 
 def full_caption(c, s):
@@ -204,6 +251,7 @@ def full_caption(c, s):
 def finish(vid):
     left = one("SELECT COUNT(*) n FROM posts WHERE video=? AND status NOT IN ('sent','failed')", vid)["n"]
     if not left and q("UPDATE videos SET state='posted', posted_at=? WHERE id=? AND state='posting'", time.time(), vid):
+        progress.update(vid)
         v = one("SELECT * FROM videos WHERE id=?", vid); c = core.channels().get(v["channel"])
         if c and count(c["id"], "ready") < c.get("queue_low", 4):
             once_a_day(f"low:{c['id']}", f"📉 Only {count(c['id'], 'ready')} videos are ready for {esc(c['name'])}. Approve a few ideas, or send /ideas.", c["id"])

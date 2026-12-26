@@ -40,7 +40,7 @@ The installer adds ffmpeg and git (and, on Linux, a small virtual screen for Cla
 - **Telegram:** make a bot with @BotFather, paste its token, then send the bot the pairing code shown. The agents start by themselves once it's paired.
 - **Pages:** name, theme, language, posting days and times, and which platforms post automatically. *Advanced* edits the whole profile, cast included.
 - **Connections:** Instagram and Facebook through a Meta app, YouTube through a Google app (both explained on the screen).
-- **Video studio** (optional, only for having videos made): ElevenLabs key, the jobs repo with a deploy key made for you, and Claude in the cloud.
+- **Video studio** (optional, only for having videos made): the jobs repo with a deploy key made for you, and Claude in the cloud, which records the voice with your ElevenLabs connector (or this machine does, with an ElevenLabs key).
 
 From then on you run everything from Telegram. The setup page is only for changes.
 
@@ -81,7 +81,9 @@ Claude can read your pages, queue and styles and use the app for you: make ideas
 - It uses your Claude plan's limits. Settings are under `assistant:` in `data/config.yaml`.
 
 ## Making videos too (optional)
-Text agents, voice and posting run on your machine; all video work happens in Claude's cloud. You need an ElevenLabs plan that allows commercial use. Set it up on the setup page under **Video studio**: the ElevenLabs key, the private jobs repo (with the deploy key the page makes for you, added with write access), and the scheduled task at claude.ai/code/routines (prompt from `deploy/ROUTINE_PROMPT.txt`, setup script `deploy/cloud-setup.sh`, no connectors, API trigger). Then run `reel-agents test-cloud` once.
+Ideas, scripts and posting run on your machine (Claude Code with your plan); the voice and the video are made in Claude's cloud. You need an ElevenLabs plan that allows commercial use. Set it up on the setup page under **Video studio**: the private jobs repo (with the deploy key the page makes for you, added with write access), and the scheduled task at claude.ai/code/routines (prompt from `deploy/ROUTINE_PROMPT.txt`, setup script `deploy/cloud-setup.sh`, the **ElevenLabs connector** added, API trigger). Then run `reel-agents test-cloud` once. If you'd rather record the voice on this machine, choose **This machine** under ElevenLabs voice and save your ElevenLabs key there.
+
+**Following a video.** Each video gets one Telegram message that changes as it moves: script, voice, drawing, your OK, ready, posted, with the link to Claude's run in the cloud and the error if a step fails. `/video 12` brings it back to the bottom of the chat. The setup page shows the same under **Being made**, with **Try again**, which picks up at the step that stopped and keeps the script and every voice line already made.
 
 **Voices:** send the bot `/voices`, then for example `/voice kartoon_kannadiga ajja VOICE_ID`.
 
@@ -92,7 +94,7 @@ From here on, everything happens in Telegram.
 1. Send one line: `/make why Mysore Pak is called Mysore Pak` (or just write it).
 2. You get 3 ideas, each with a style: the one you set for that kind of video (see **Styles** below), or else the one that suits the story best.
 3. Tap **Make it in …**, or **Another style** for the full list. You can also answer *2*, *2 in pixel art*, *2 in 12* (a style's number) or a look of your own such as *2 in watercolour storybook*.
-4. Claude writes the script, ElevenLabs records it, and Claude in the cloud makes the video in that style. Nothing more is needed from you until the video arrives in Telegram.
+4. Claude writes the script, Claude in the cloud records it with ElevenLabs and makes the video in that style. Nothing more is needed from you until the video arrives in Telegram.
 5. **Approve for** the next free slot, or **Approve, another time**. You can also ask for changes to the picture or words, or a **New style** (same voice, new film).
 6. It is posted at that time, and you get the link.
 
