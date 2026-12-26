@@ -9,6 +9,31 @@ FROZEN = getattr(sys, "frozen", False)  # True inside the installed app built by
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))  # bundled files: config.example.yaml, channels/, deploy/, webui
 
 
+def system_env(env):
+    """The installed Linux app's starter points LD_LIBRARY_PATH at the app's own bundled libraries, among them an old libstdc++.
+    Programs started from the app (ffmpeg, ffprobe, git, ssh, Claude Code) then load those instead of the system's and fail to start
+    ("version GLIBCXX_3.4.32 not found"), so ffprobe exits with 1 and prints nothing. They get the machine's own setting back here.
+    The running app is not affected: the loader read the variable when it started."""
+    if "LD_LIBRARY_PATH_ORIG" in env: env["LD_LIBRARY_PATH"] = env.pop("LD_LIBRARY_PATH_ORIG")
+    else: env.pop("LD_LIBRARY_PATH", None)
+    return env
+
+
+if FROZEN and sys.platform.startswith("linux"): system_env(os.environ)
+
+
+def probe(f, timeout=120):
+    """ffprobe's streams and format for a file. Raises ValueError with ffprobe's own words instead of pretending the file is empty."""
+    import subprocess
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(f)], capture_output=True, text=True, timeout=timeout)
+    if r.returncode or not r.stdout.strip():
+        lines = list(dict.fromkeys(re.sub(r"^\[[^\]]* @ 0x[0-9a-f]+\]\s*", "", x.strip()) for x in r.stderr.splitlines() if x.strip()))
+        why = "; ".join(dict.fromkeys([lines[0], lines[-1]])) if lines else f"it ended with code {r.returncode} and said nothing"
+        if "not found (required by" in why or "error while loading shared libraries" in why: why = "ffprobe on this machine could not start: " + why
+        raise ValueError(f"ffprobe couldn't read {Path(f).name}: {why[:240]}")
+    return json.loads(r.stdout)
+
+
 def _data_home():
     """A git checkout keeps its data next to the code; the installed app uses the usual per-user folder."""
     if not FROZEN: return ROOT / "data"

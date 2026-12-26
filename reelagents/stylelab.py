@@ -33,8 +33,9 @@ def _frames(video, n=6):
     """Pulls n evenly spaced frames out of a reference video."""
     start_at = len(_pics())
     try:
-        dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(video)], capture_output=True, text=True, timeout=60).stdout or 0)
-    except (ValueError, subprocess.TimeoutExpired): dur = 0
+        dur = float(core.probe(video, timeout=60)["format"].get("duration") or 0)
+    except ValueError as e: raise ValueError(f"I couldn't read that video. {e}") from None
+    except subprocess.TimeoutExpired: dur = 0
     if dur <= 0: raise ValueError("I couldn't read that video.")
     for k in range(n):
         if len(_pics()) >= MAX_PICS: break

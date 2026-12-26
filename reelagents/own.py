@@ -70,8 +70,7 @@ def ask_for_plan(i, why=""):
 
 # ---- file checks (Instagram's limits are the tightest: 3 s to 15 min, 23-60 fps, 1920 px wide, 300 MB) ----
 def probe(f):
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(f)], capture_output=True, text=True, timeout=120)
-    return json.loads(r.stdout or "{}")
+    return core.probe(f)
 
 
 def prepare(src, out):

@@ -38,7 +38,7 @@ function NewPage({ created }: { created: (p: Page) => void }) {
       <DialogTrigger asChild><Button><PlusIcon />New page</Button></DialogTrigger>
       <DialogContent>
         <form onSubmit={submit} className="grid gap-5">
-          <DialogHeader><DialogTitle>New page</DialogTitle><DialogDescription>It starts as a copy of the example page. Change the details after.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>New page</DialogTitle><DialogDescription>It starts with the example page's settings and one narrator. Change the details and characters after.</DialogDescription></DialogHeader>
           <Field label="Name" htmlFor="np-name"><Input id="np-name" value={name} onChange={e => setName(e.target.value)} placeholder="Space facts" required /></Field>
           <Field label="Short id" htmlFor="np-id" hint="3 to 30 of a–z, 0–9 and _. Used in commands like /voice."><Input id="np-id" value={id || auto} onChange={e => setId(e.target.value)} className="font-mono" required pattern="[a-z0-9_]{3,30}" /></Field>
           <DialogFooter><Button type="submit" disabled={busy}>{busy && <Spinner />}Add page</Button></DialogFooter>
@@ -76,7 +76,7 @@ function Editor({ page, styles, saved, removed }: { page: Page; styles: { id: st
       <CardContent className="grid gap-5">
         {page.problems.length > 0 && <Alert variant="destructive"><AlertTitle>This page needs a fix</AlertTitle><AlertDescription>{page.problems.join("; ")}</AlertDescription></Alert>}
         <Tabs defaultValue="basics">
-          <TabsList className="w-full sm:w-fit"><TabsTrigger value="basics">Basics</TabsTrigger><TabsTrigger value="schedule">Schedule</TabsTrigger><TabsTrigger value="posting">Posting</TabsTrigger><TabsTrigger value="yaml">Advanced</TabsTrigger></TabsList>
+          <TabsList className="w-full sm:w-fit"><TabsTrigger value="basics">Basics</TabsTrigger><TabsTrigger value="cast">Characters</TabsTrigger><TabsTrigger value="schedule">Schedule</TabsTrigger><TabsTrigger value="posting">Posting</TabsTrigger><TabsTrigger value="yaml">Advanced</TabsTrigger></TabsList>
           <TabsContent value="basics" className="grid gap-5 pt-2 sm:grid-cols-2">
             <Field label="Name" htmlFor={fid("name")}><Input id={fid("name")} value={p.name} onChange={e => set("name", e.target.value)} /></Field>
             <Field label="Language" htmlFor={fid("lang")} hint="What the videos are spoken in."><Input id={fid("lang")} value={p.language} onChange={e => set("language", e.target.value)} /></Field>
@@ -91,6 +91,20 @@ function Editor({ page, styles, saved, removed }: { page: Page; styles: { id: st
               </Select>
             </div>
             <Field label="Video length (seconds)" htmlFor={fid("sec")} hint="10 to 85."><Input id={fid("sec")} type="number" min={10} max={85} value={p.seconds ?? 35} onChange={e => set("seconds", Number(e.target.value))} /></Field>
+            <Field label="Topics" htmlFor={fid("topics")} hint="One per line. Ideas are looked for here." className="sm:col-span-1"><Textarea id={fid("topics")} value={(p.topics ?? []).join("\n")} onChange={e => set("topics", e.target.value.split("\n"))} rows={4} /></Field>
+            <Field label="Keep away from" htmlFor={fid("avoid")} hint="One per line." className="sm:col-span-1"><Textarea id={fid("avoid")} value={(p.avoid ?? []).join("\n")} onChange={e => set("avoid", e.target.value.split("\n"))} rows={4} /></Field>
+          </TabsContent>
+          <TabsContent value="cast" className="grid gap-4 pt-2">
+            <p className="text-muted-foreground text-sm">Who speaks in this page's videos. Every script is written for these characters only, so a sample character left here keeps showing up. One narrator is fine. Looks such as outfit and hair are under Advanced.</p>
+            {Object.entries(p.cast ?? {}).map(([name, m], i) => (
+              <div key={i} className="grid gap-3 rounded-lg border p-4 sm:grid-cols-[10rem_1fr_12rem_auto] sm:items-end">
+                <Field label="Name" htmlFor={fid(`cn${i}`)} hint="a–z, 0–9, _"><Input id={fid(`cn${i}`)} value={name} className="font-mono" onChange={e => set("cast", Object.fromEntries(Object.entries(p.cast).map(([k, v]) => [k === name ? e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") : k, v])))} /></Field>
+                <Field label="Who they are" htmlFor={fid(`ca${i}`)}><Input id={fid(`ca${i}`)} value={m.about ?? ""} placeholder="calm narrator who explains" onChange={e => set("cast", { ...p.cast, [name]: { ...m, about: e.target.value } })} /></Field>
+                <Field label="ElevenLabs voice ID" htmlFor={fid(`cv${i}`)}><Input id={fid(`cv${i}`)} value={m.voice ?? ""} className="font-mono text-xs" onChange={e => set("cast", { ...p.cast, [name]: { ...m, voice: e.target.value } })} /></Field>
+                <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${name}`} disabled={Object.keys(p.cast).length < 2} onClick={() => set("cast", Object.fromEntries(Object.entries(p.cast).filter(([k]) => k !== name)))}><TrashIcon /></Button>
+              </div>
+            ))}
+            <div><Button type="button" variant="outline" onClick={() => { let n = "narrator", k = 2; while (p.cast?.[n]) n = `speaker${k++}`; set("cast", { ...(p.cast ?? {}), [n]: { about: "", voice: "" } }) }}><PlusIcon />Add character</Button></div>
           </TabsContent>
           <TabsContent value="schedule" className="grid gap-6 pt-2">
             <div className="grid gap-3">

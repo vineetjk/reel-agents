@@ -30,7 +30,9 @@ def lines(c, script):
     """One entry per scene: what to say, in which voice. `want` is what a recording must match to be used again."""
     cfg, out = core.config()["voice"], []
     for i, s in enumerate(script["scenes"]):
-        voice = c["cast"].get(s["speaker"], {}).get("voice")
+        if s["speaker"] not in c["cast"]:
+            raise ValueError(f"this script was written for {s['speaker']}, who is no longer one of the page's characters ({', '.join(c['cast'])}). Tap Change words to write it again for them.")
+        voice = c["cast"][s["speaker"]].get("voice")
         if not voice: raise Budget(f"No ElevenLabs voice is set for {s['speaker']}. Send: set {s['speaker']}'s voice to <voice id>")
         want = {"text": s["narration"], "voice": voice, "model": cfg["model"], **({"language_code": c["language_code"]} if c.get("language_code") else {})}
         out.append({"line": i, "speaker": s["speaker"], "voice_id": voice, "text": s["narration"], "want": want})
