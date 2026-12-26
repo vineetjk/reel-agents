@@ -179,22 +179,6 @@ You cannot see the video. Return the post plan.
 - hashtags: 3-6 that fit.""", PLAN)
 
 
-ACTIONS = ["computer", "edit_video", "new_style", "add_idea", "find_ideas", "show_status", "show_queue", "pause", "resume", "new_channel", "edit_channel", "answer"]
-
-
-def route(text, state):
-    return ask(f"""You are the assistant that runs the owner's video pages over Telegram. State:
-{state}
-
-Owner's message: {text}
-
-add_idea = they give a line, topic or wish for a video to be made.
-Pick one action. channel = a page id from the state, or "" if none or unclear. video = the video number for edit_video, else 0. text = for computer, edit_video, add_idea, new_channel, edit_channel: the full request in the owner's words; for answer: your short reply, using only the state above.
-new_style = they want a new video style learned from references or links they send, or to save a look under a name: text = the style's name if they gave one, else "".
-computer = work for Claude Code on the Raspberry Pi itself: files, programs, the browser or desktop, or carrying on such a task. edit_video = change the time, page, platforms or caption of a numbered video.
-Use answer to ask which page is meant when it is unclear.""", obj(action={"type": "string", "enum": ACTIONS}, channel=S, video=N, text=S))
-
-
 LOOK = obj(ok=B, problem=S, name=S, guide=S, kinds=arr(S), summary=S)
 
 

@@ -58,7 +58,8 @@ def offer(c, ideas):
 
 
 def need_studio():
-    if not core.studio(): raise RuntimeError("Making videos needs the studio part of the setup (ElevenLabs and Claude cloud, see the README). You can still send me your own videos to schedule.")
+    if not core.studio(): raise RuntimeError("Making videos needs one more part of the setup: open the setup page › Video studio. It asks for an ElevenLabs key (the voices) and for Claude in the cloud, "
+                                             "which draws each video; the job files go through your private GitHub repo. Until then you can send me your own videos to schedule.")
 
 
 def find_ideas(c):

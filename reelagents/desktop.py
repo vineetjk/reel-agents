@@ -1,10 +1,10 @@
 """The Pi's hands and eyes for Claude Code: a small MCP server (python -m reelagents.desktop) that Claude Code starts by itself.
 
 Claude Code's own computer use works only on macOS, so this drives a virtual desktop on the Pi with xdotool and scrot.
-It also holds `approve`, which turns Claude Code's permission questions into Telegram buttons."""
+It also holds `approve`, which turns Claude Code's permission questions into Telegram buttons, and the app's own actions (apptools.py)."""
 import base64, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
-from . import core, own, telegram as tg
+from . import apptools, core, own, telegram as tg
 from .telegram import esc
 
 S, I = {"type": "string"}, {"type": "integer"}
@@ -128,7 +128,7 @@ TOOLS = {t["name"]: t for t in (
     tool(scroll, "Scroll at a point; positive steps go down, negative go up.", **XY, steps=I),
     tool(send_file, "Send a file from the workspace to the owner in Telegram.", path=S, note=S),
     tool(suggest_video, "Hand a finished video file from the workspace to the owner as a draft post. text says what it is about, and when and where to post if known.", path=S, text=S),
-    {**tool(approve, "Internal: used by Claude Code for permission questions. Never call it yourself.", tool_name=S, input={"type": "object"}, tool_use_id=S)})}
+    {**tool(approve, "Internal: used by Claude Code for permission questions. Never call it yourself.", tool_name=S, input={"type": "object"}, tool_use_id=S)}, *apptools.tools())}
 TOOLS["approve"]["inputSchema"] = {"type": "object", "properties": {"tool_name": S, "input": {"type": "object"}, "tool_use_id": S}, "required": ["tool_name", "input"]}
 
 

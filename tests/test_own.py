@@ -183,7 +183,7 @@ def test_real_desktop(env, tmp_path):
 def test_only_one_task_and_files(env, monkeypatch, tmp_path):
     tmp, sent = env; (core.DATA / "config.yaml").write_text(f"assistant: {{workspace: {tmp_path / 'ws'}}}"); ran = []; go = threading.Event()
     monkeypatch.setattr(assistant, "work", lambda t, s: ran.append(t) or go.wait(5) and {"answers": ["y" * 8000], "error": None})
-    assistant.start("one"); time.sleep(.1); assistant.start("two"); assert "still on the last task" in sent[-1][1]["text"]; go.set(); time.sleep(.3)
+    assistant.start("one"); time.sleep(.1); assistant.start("two"); assert "still on your last message" in sent[-1][1]["text"]; go.set(); time.sleep(.3)
     assert ran == ["one"] and not assistant.busy() and sum(len(k.get("text", "")) for m, k in sent) >= 8000
     monkeypatch.setattr(tg, "download", lambda i, d: d.write_bytes(b"x")); bot.on_file({}, {"file_id": "1"}, "../../a b.pdf", "application/pdf")
     assert [f.name for f in (tmp_path / "ws/from-telegram").iterdir()] == ["_.._a_b.pdf"]

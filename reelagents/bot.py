@@ -1,24 +1,23 @@
 """Telegram: buttons, commands and plain messages. Everyone except the owner is ignored."""
-import re, time
+import json, re, time
 from concurrent.futures import ThreadPoolExecutor
-from . import assistant, brain, core, desktop, own, pipeline as pl, styles, stylelab, telegram as tg, voice, web
+from . import apptools, assistant, brain, core, desktop, own, pipeline as pl, styles, stylelab, telegram as tg, voice, web
 from .core import one, q
 from .telegram import esc
 
 slow, media = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
-HELP = """<b>Post your own video:</b> send it here with a line such as <i>Dasara facts, tomorrow 7pm, Instagram and YouTube</i>, and your caption and hashtags if you have them. Send it as a file (📎 › File) so Telegram doesn't shrink it. You get a card to check first. Over 20 MB: /upload, or the Schedule screen on the setup page.
-<b>Have a video made:</b> /make and one line. I reply with ideas and a style for each; tap one, or answer <i>2 in pixel art</i>. The finished video comes here for your approval, then it is scheduled.
-<b>Use the Pi:</b> /claude and what you want done.
-Or just write to me normally, in English or Kannada: <i>move #12 to Friday 6pm</i>, <i>make one about Channapatna toys</i>.
+HELP = """<b>Just write to me.</b> You're talking to Claude, in English or Kannada, with no / needed: ask anything, or say what you want done, like <i>make one about Channapatna toys</i>, <i>move #12 to Friday 6pm</i>, <i>what's ready to post?</i> I remember our conversation; /new starts a fresh one.
+<b>Post your own video:</b> send it here with a line such as <i>Dasara facts, tomorrow 7pm, Instagram and YouTube</i>, and your caption and hashtags if you have them. Send it as a file (📎 › File) so Telegram doesn't shrink it. You get a card to check first. Over 20 MB: /upload, or the Schedule screen on the setup page.
+<b>Have a video made:</b> say so, or /make and one line. I reply with ideas and a style for each; tap one, or answer <i>2 in pixel art</i>. The finished video comes here for your approval, then it is scheduled.
 
+Shortcuts, if you like them:
 /make – one line in, ideas out
 /styles – pictures of every look · /styles 12 – one look bigger
 /newstyle Devotional – teach me a look from your videos, pictures or links
 /types – which look each kind of video uses
 /upload – a link for videos over 20 MB (same Wi-Fi)
 /edit 12 tomorrow 8pm – change a scheduled video
-/claude – give Claude Code a task on the Pi
-/stop – end that task · /new – start a fresh conversation
+/stop – stop Claude's answer or task · /new – start a fresh conversation
 /screen – see the Pi's desktop
 
 <b>Pages and studio</b>
@@ -118,22 +117,34 @@ def own_idea(c, text):
 
 
 def free_text(text, thread):
-    r = brain.route(text, status() + "\n\n" + queue()); a, c = r["action"], pick(r["channel"], thread)
-    if a == "answer": return tg.say(esc(r["text"]), c and c["id"])
-    if a == "show_status": return tg.say(status())
-    if a == "show_queue": return tg.say(queue(c and c["id"]))
-    if a == "new_channel": return profile_change(text)
-    if a == "computer": return assistant.start(r["text"] or text)
-    if a == "edit_video": return own.plan(int(r["video"]), r["text"] or text)
-    if a == "new_style":
-        stylelab.start(r["text"])
-        if stylelab.URL.search(text): stylelab.add_text(text)
-        return
-    if not c: return tg.say("Which page is that for? " + ", ".join(core.channels()))
-    if a == "add_idea": from_line(c, r["text"] or text)
-    elif a == "find_ideas": tg.say("🔎 Looking for ideas. This takes a few minutes.", c["id"]); pl.find_ideas(c)
-    elif a in ("pause", "resume"): set_paused(c, a == "pause")
-    elif a == "edit_channel": profile_change(text, c)
+    """A plain message is a turn in the conversation with Claude, who can also run the app's actions (apptools.py)."""
+    c = pick("", thread) if thread else None
+    assistant.start(f"(Sent in the Telegram topic of the page {c['id']}.) {text}" if c else text)
+
+
+def run_asks():
+    """Does what Claude asked for through the app tools, once each, with the same code as the slash commands."""
+    for a in core.q("SELECT * FROM asks WHERE done=0 ORDER BY id"):
+        if core.q("UPDATE asks SET done=1 WHERE id=? AND done=0", a["id"]): guarded(do_ask, a["what"], json.loads(a["args"]))
+
+
+def do_ask(k, x):
+    """One ask from Claude; anything that posts, schedules or saves still ends in a card for the owner."""
+    chans = core.channels(); c = chans.get(x.get("page", ""))
+    if k in ("make_ideas", "pause_page") and not c: return tg.say(f"⚠️ I couldn't find the page {esc(x.get('page'))}.")
+    if k == "make_ideas": background(from_line, c, x["line"], cid=c["id"])
+    elif k == "find_ideas":
+        for p in ([c] if c else chans.values()):
+            tg.say("🔎 Looking for ideas. This takes a few minutes.", p["id"]); background(pl.find_ideas, p, cid=p["id"])
+    elif k == "show_styles": background(stylelab.show, x.get("which", ""))
+    elif k == "change_video": background(own.plan, x["video"], x["request"])
+    elif k == "pause_page": set_paused(c, x["paused"])
+    elif k == "page_settings": background(profile_change, x["request"], c)
+    elif k == "learn_style": stylelab.start(x.get("name", ""))
+    elif k == "offer_post_now":
+        v = one("SELECT * FROM videos WHERE id=? AND state='ready'", x["video"])
+        if v: tg.say(f"📤 Post <b>#{v['id']} {esc(v['title'])}</b> now?", v["channel"], tg.keys([("📤 Post now", f"vid:now:{v['id']}"), ("Not now", f"vid:later:{v['id']}")]))
+        else: tg.say(f"#{x['video']} isn't ready to post any more, so I left it alone.")
 
 
 def set_voice(args):
@@ -195,7 +206,7 @@ def on_message(m):
             else: background(from_line, c, line, cid=c["id"])
         elif cmd == "claude": assistant.start(rest) if rest else tg.say("Send the task with it, for example: /claude check how much disk space is left")
         elif cmd == "stop": assistant.stop()
-        elif cmd == "new": core.set_kv("session", None); tg.say("🆕 Claude starts a fresh conversation with your next task.")
+        elif cmd == "new": core.set_kv("session", None); tg.say("🆕 Claude starts a fresh conversation with your next message.")
         elif cmd == "screen": background(screen)
         elif cmd == "upload": tg.say(f"Open this on the same Wi-Fi as the Pi (works for 30 minutes):\n{web.link('up')}")
         elif cmd == "cancel": stylelab.cancel() if stylelab.active() else None; tg.say("OK, left as it was.")
@@ -264,6 +275,10 @@ def on_button(data):
     if kind == "vid":
         i = int(key); v = one("SELECT * FROM videos WHERE id=?", i)
         if act == "ok": return own.schedule(v, own.booked(v, core.channels()[v["channel"]]), "review")
+        if act == "later": return "Left as it was"
+        if act == "now":
+            if not v or v["state"] != "ready": return "Already handled"
+            pl.start_posting(v, core.channels()[v["channel"]]); return "Posting now"
         if act in ("when", "style") and v["state"] not in ("review", "draft", "ready"): return "Already handled"
         if act == "when": core.set_kv("waiting", ["own", i]); tg.say(f"When should #{i} go out? For example: <i>tomorrow 8pm</i>. You can change the caption or platforms in the same message. (/cancel to leave it)", v["channel"]); return ""
         if act == "style": show_styles("vstyle", i, v["channel"], v["title"]); return ""
@@ -289,8 +304,8 @@ def on_button(data):
 
 def menu():
     """Fills the list Telegram shows when you type /."""
-    tg.api("setMyCommands", commands=[{"command": k, "description": d} for k, d in (("make", "One line in, video ideas out"), ("styles", "Pictures of every look"), ("newstyle", "Teach me a new look"), ("types", "Look for each kind of video"), ("queue", "What is scheduled and in the works"), ("upload", "Link for a big video"), ("claude", "Give Claude a task on the Pi"),
-           ("stop", "End Claude's task"), ("new", "Fresh Claude conversation"), ("screen", "See the Pi's desktop"), ("ideas", "Find video ideas"), ("status", "All pages at a glance"), ("help", "How this works"))])
+    tg.api("setMyCommands", commands=[{"command": k, "description": d} for k, d in (("make", "One line in, video ideas out"), ("styles", "Pictures of every look"), ("newstyle", "Teach me a new look"), ("types", "Look for each kind of video"), ("queue", "What is scheduled and in the works"), ("upload", "Link for a big video"),
+           ("stop", "Stop Claude's answer or task"), ("new", "Fresh Claude conversation"), ("screen", "See the Pi's desktop"), ("ideas", "Find video ideas"), ("status", "All pages at a glance"), ("help", "How this works"))])
 
 
 def listen():

@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY, video INTEGER, platform
 CREATE TABLE IF NOT EXISTS usage(channel TEXT, month TEXT, kind TEXT, n INTEGER, PRIMARY KEY(channel, month, kind));
 CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY, task TEXT, tool TEXT, answer TEXT, created REAL);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS asks(id INTEGER PRIMARY KEY, what TEXT, args TEXT, created REAL, done INTEGER DEFAULT 0);
 """
 ADDED = {"videos": {"due": "REAL", "only": "TEXT", "style": "TEXT"}}  # columns newer than the first release: posting time, own list of platforms, look
 _lock, _db = threading.RLock(), {}

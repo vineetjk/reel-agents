@@ -107,7 +107,7 @@ export function SettingsPage({ overview, refresh }: { overview: Overview | null;
         <CardHeader><CardTitle>Claude</CardTitle><CardDescription>Models used on this machine. Both use your Claude plan.</CardDescription></CardHeader>
         <CardContent className="grid gap-5 sm:grid-cols-2">
           <div className="grid content-start gap-2"><Label htmlFor="cm">Ideas, scripts and captions</Label><ModelSelect id="cm" value={String(v["claude.model"])} onChange={x => set("claude.model", x)} /></div>
-          <div className="grid content-start gap-2"><Label htmlFor="am">Claude Code tasks (/claude)</Label><ModelSelect id="am" value={String(v["assistant.model"])} onChange={x => set("assistant.model", x)} /></div>
+          <div className="grid content-start gap-2"><Label htmlFor="am">Claude in the Telegram chat</Label><ModelSelect id="am" value={String(v["assistant.model"])} onChange={x => set("assistant.model", x)} /></div>
           <Field label="Folder Claude may change freely" htmlFor="ws"><Input id="ws" value={String(v["assistant.workspace"])} onChange={e => set("assistant.workspace", e.target.value)} className="font-mono" /></Field>
           <Field label="Longest task (minutes)" htmlFor="tm"><Input id="tm" type="number" min={5} max={600} value={Number(v["assistant.timeout_min"])} onChange={num("assistant.timeout_min")} /></Field>
         </CardContent>

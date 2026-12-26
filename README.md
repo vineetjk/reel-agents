@@ -7,11 +7,11 @@
 It does three things:
 
 1. **Schedules your own videos** for Instagram, YouTube and Facebook.
-2. **Gives you Claude Code on the Pi**, with a shell and a desktop it can see, click and type on.
+2. **Lets you talk to Claude in Telegram** in plain words, no slash commands needed. It remembers the conversation, runs the app for you and has a shell and a desktop it can see, click and type on.
 3. **Makes videos (optional):** you send one line, it replies with ideas and a style for each, and Claude makes the one you pick in the cloud.
 
         You (Telegram) ─► Pi ─┬─ your video ─► card ─► ✅ ─► posted on time
-                              ├─ /claude … ─► Claude Code ─► 🔐 asks before acting ─► answer
+                              ├─ any message ─► Claude ─► answer, or a card / 🔐 question before acting
                               └─ one line ─► ideas + styles ─► you pick ─► Claude makes it ─► you approve ─► scheduled
 
 Nothing is posted or made until you press a button.
@@ -68,8 +68,10 @@ Send the video to the bot with a line such as *Mysuru Dasara facts, tomorrow 7pm
 - **Formats:** the Pi converts what the platforms would refuse. Limits: 3 seconds to 15 minutes, 300 MB after conversion.
 - **Pi off at posting time:** up to 3 hours late it still posts; later than that it asks you.
 
-## Claude Code on the Pi
-`/claude check how much disk space is left`, `/claude trim the first 3 seconds off clip.mp4 and suggest it for tomorrow 7pm`, or just say what you want done on the Pi. Send any photo or file with a caption to hand it over. `/stop` ends the task, `/new` starts a fresh conversation, `/screen` shows the desktop.
+## Talking to Claude
+Just write to the bot, in English or Kannada: *what's ready to post this week?*, *make one about Channapatna toys*, *move #12 to Friday 6pm*, *how much disk space is left?*, or any question at all. Every plain message goes to Claude Code on this machine as one ongoing conversation, so it remembers what you said before; `/new` starts a fresh one. Slash commands still work as shortcuts, and `/claude …` does the same as a plain message.
+
+Claude can read your pages, queue and styles and use the app for you: make ideas from a line, find ideas, show styles, change a video's time or caption, pause a page, change page settings, learn a new style, or offer to post a ready video. Each of these ends in the same Telegram card as the slash command, so nothing is posted, scheduled, saved or deleted until you press its button. Send any photo or file with a caption to hand it over. `/stop` ends an answer or task, `/screen` shows the desktop.
 
 - **It asks first.** It may search the web, look at its desktop and change files in `~/claude-workspace` freely. Commands that change things, clicks, typing and opening pages come to you as **Allow / Allow the rest of this task / No**. No answer in 20 minutes means no.
 - **"Allow the rest of this task" is real power:** it runs as your Pi user, which on Raspberry Pi OS can usually use `sudo`. Use it for tasks you trust, and not when Claude is reading unknown websites.
@@ -105,7 +107,7 @@ Until a page is connected, the bot sends you each video and its caption at posti
 
 ## Everyday use
 Write normally: *make one about Channapatna toys*, *post at 8pm instead*, *use paper cutout style*, *start a new page about space facts in English*. Changes to a page are shown to you before they are saved.
-Commands: `/make /styles /newstyle /types /upload /edit /claude /stop /new /screen /ideas /queue /status /post 12 /pause /resume /voices /voice /here`. `/here` in a Telegram group with Topics turned on (make the bot an admin) gives every page its own topic.
+Commands (all optional; plain messages work too): `/make /styles /newstyle /types /upload /edit /claude /stop /new /screen /ideas /queue /status /post 12 /pause /resume /voices /voice /here`. `/here` in a Telegram group with Topics turned on (make the bot an admin) gives every page its own topic.
 
 ## Good to know
 - Everything is in the data folder: `~/.local/share/reel-agents` on Linux, `~/Library/Application Support/reel-agents` on macOS, `data/` in a source checkout. Page settings are in `channels/`, general settings in `config.yaml`, keys in `secrets.json` (readable by you only, never sent to GitHub or the cloud or back to the browser). Back it up.
