@@ -1,12 +1,12 @@
 """Moves each approved idea along: script -> voice -> submit -> cloud -> review -> ready -> posted."""
 import json, shutil, time
 from datetime import datetime, timedelta
-from . import brain, cloud, core, publish, telegram as tg, voice
+from . import brain, cloud, core, own, publish, styles, telegram as tg, voice, web
 from .core import q, one, set_video, vdir
 from .telegram import esc
 
 ACTIVE = ("script", "script_review", "voice", "submit", "cloud", "deliver", "review", "ready")
-LABEL = {"script": "writing the script", "script_review": "waiting for your script OK", "voice": "recording the voice", "submit": "waiting for Claude cloud", "cloud": "Claude is making the video",
+LABEL = {"intake": "being checked", "draft": "waiting for you to schedule it", "script": "writing the script", "script_review": "waiting for your script OK", "voice": "recording the voice", "submit": "waiting for Claude cloud", "cloud": "Claude is making the video",
          "deliver": "sending you the video", "review": "waiting for your final OK", "ready": "ready to post", "posting": "posting", "posted": "posted", "failed": "stopped", "dropped": "dropped"}
 
 
@@ -20,37 +20,57 @@ def count(cid, *states):
 
 
 # ---- ideas ----
-def show_idea(c, i, idea):
+def page_style(c): return styles.find(c.get("style", "")) or c.get("style") or "cartoon3d"
+
+
+def idea_style(c, idea): return idea.get("style") or page_style(c)
+
+
+def show_idea(c, i, idea, number=None):
+    style = idea_style(c, idea)
     src = "\n".join(f"• {esc(s)}" for s in idea["sources"])
-    m = tg.say(f"💡 <b>{esc(idea['title'])}</b>\n<i>{esc(c['name'])} · {esc(idea['format'])}</i>\n\n<b>Hook:</b> {esc(idea['hook'])}\n\n{esc(idea['story'])}\n\n<b>Why now:</b> {esc(idea['why_now'])}\n\n{src}",
-               c["id"], tg.keys([("✅ Make it", f"idea:yes:{i}"), ("✏️ Change", f"idea:edit:{i}"), ("❌ Skip", f"idea:no:{i}")]))
+    m = tg.say(f"💡 {str(number) + '. ' if number else ''}<b>{esc(idea['title'])}</b>\n<i>{esc(c['name'])} · {esc(idea['format'])}</i>\n\n<b>Hook:</b> {esc(idea['hook'])}\n\n{esc(idea['story'])}\n\n<b>Why now:</b> {esc(idea['why_now'])}\n<b>Style I'd use:</b> {esc(styles.name(style))}{' – ' + esc(idea['style_why']) if idea.get('style_why') else ''}\n\n{src}",
+               c["id"], tg.keys([(f"✅ Make it in {styles.name(style)}", f"idea:yes:{i}")], [("🎨 Another style", f"idea:style:{i}"), ("✏️ Change idea", f"idea:edit:{i}"), ("❌ Skip", f"idea:no:{i}")]))
     q("UPDATE ideas SET msg=? WHERE id=?", m, i)
 
 
-def add_idea(c, idea):
+def add_idea(c, idea, number=None):
     i = q("INSERT INTO ideas(channel,title,body,created) VALUES(?,?,?,?)", c["id"], idea["title"], json.dumps(idea, ensure_ascii=False), time.time())
-    show_idea(c, i, idea)
+    show_idea(c, i, idea, number)
     return i
 
 
+def offer(c, ideas):
+    """Shows numbered ideas; the numbers also work in a reply such as "2 in pixel art"."""
+    ids = [add_idea(c, x, n) for n, x in enumerate(ideas, 1)]; core.set_kv("batch", ids)
+    tg.say("Tap a button, or reply with the number and a style if you want another one. For example: <i>2 in pixel art</i>.", c["id"])
+
+
+def need_studio():
+    if not core.studio(): raise RuntimeError("Making videos needs the studio part of the setup (ElevenLabs and Claude cloud, see the README). You can still send me your own videos to schedule.")
+
+
 def find_ideas(c):
+    need_studio()
     core.set_kv(f"research:{c['id']}", time.time())
     ideas = brain.research(c)
-    for x in ideas: add_idea(c, x)
-    if not ideas: tg.say("I found nothing that fits this page well today. I'll look again tomorrow.", c["id"])
+    if ideas: offer(c, ideas)
+    else: tg.say("I found nothing that fits this page well today. I'll look again tomorrow.", c["id"])
 
 
-def approve_idea(i):
+def approve_idea(i, style=None):
     """True only the first time, so a double tap makes one video."""
     if not q("UPDATE ideas SET status='yes' WHERE id=? AND status='new'", i): return False
     x = one("SELECT * FROM ideas WHERE id=?", i)
-    q("INSERT INTO videos(idea,channel,title,state,created) VALUES(?,?,?,?,?)", i, x["channel"], x["title"], "script", time.time())
+    style = style or idea_style(core.channels()[x["channel"]], json.loads(x["body"]))
+    n = q("INSERT INTO videos(idea,channel,title,state,style,created) VALUES(?,?,?,?,?,?)", i, x["channel"], x["title"], "script", style, time.time())
+    tg.say(f"🎬 Making <b>#{n} {esc(x['title'])}</b> in {esc(styles.name(style))}. I'll send you the video when it is ready.", x["channel"])
     return True
 
 
 def wants_ideas(c):
     q("UPDATE ideas SET status='old' WHERE channel=? AND status='new' AND created<?", c["id"], time.time() - 10 * 86400)
-    return (not c.get("paused") and not quiet() and time.time() - core.kv(f"research:{c['id']}", 0) > 20 * 3600 and count(c["id"], *ACTIVE) < c.get("queue_target", 10)
+    return (core.studio() and not c.get("paused") and not quiet() and time.time() - core.kv(f"research:{c['id']}", 0) > 20 * 3600 and count(c["id"], *ACTIVE) < c.get("queue_target", 10)
             and one("SELECT COUNT(*) n FROM ideas WHERE channel=? AND status='new'", c["id"])["n"] < 5)
 
 
@@ -93,8 +113,10 @@ def step(v, c):
 
 def show_review(v):
     s = json.loads(v["script"])
+    slot = own.when_text(own.booked(v, core.channels()[v["channel"]]))
     tg.video(vdir(v["id"]) / "video.mp4", f"🎬 #{v['id']} {s['title']}\n\n{s['english']}", v["channel"],
-             tg.keys([("✅ Add to queue", f"vid:ok:{v['id']}")], [("🎨 Change picture", f"vid:pic:{v['id']}"), ("📝 Change words", f"vid:words:{v['id']}")], [("🗑 Drop", f"vid:drop:{v['id']}")]))
+             tg.keys([(f"✅ Approve for {slot}", f"vid:ok:{v['id']}")], [("🗓 Approve, another time", f"vid:when:{v['id']}")], [("🖼 Change picture", f"vid:pic:{v['id']}"), ("📝 Change words", f"vid:words:{v['id']}")],
+                     [("🎨 New style", f"vid:style:{v['id']}"), ("🗑 Drop", f"vid:drop:{v['id']}")]))
 
 
 def work_once():
@@ -147,22 +169,24 @@ def last_slot(c, now):
 
 def start_posting(v, c):
     if not q("UPDATE videos SET state='posting' WHERE id=? AND state='ready'", v["id"]): return
-    for p in ("instagram", "facebook", "youtube"):
+    only = json.loads(v["only"]) if v["only"] else own.PLATFORMS
+    for p in own.PLATFORMS:
         mode = (c.get("platforms") or {}).get(p, "off")
-        if mode == "off": continue
+        if mode == "off" or p not in only: continue
         if mode == "api" and not core.accounts(c["id"]).get(p): mode = "manual"
         q("INSERT OR IGNORE INTO posts(video,platform,status,created) VALUES(?,?,?,?)", v["id"], p, "due" if mode == "api" else "manual", time.time())
     m = [r["platform"] for r in q("SELECT platform FROM posts WHERE video=? AND status='manual'", v["id"])]
     if m:
-        s = json.loads(v["script"])
-        tg.video(vdir(v["id"]) / "video.mp4", f"📤 Time to post #{v['id']} yourself on: {', '.join(m)}\nTitle: {s['youtube_title']}", c["id"], tg.keys(*[[(f"✅ Posted on {p}", f"post:sent:{v['id']}:{p}")] for p in m]))
+        s = json.loads(v["script"]); f, small = own.preview(v["id"])
+        tg.video(f, f"📤 Time to post #{v['id']} yourself on: {', '.join(m)}\nTitle: {s['youtube_title']}", c["id"], tg.keys(*[[(f"✅ Posted on {p}", f"post:sent:{v['id']}:{p}")] for p in m]), size=(1080, 1920) if s["scenes"] else None)
+        if small: tg.say(f"That is a small copy. Get the full video on your home Wi-Fi: {web.link('down', v['id'], 24 * 60)}", c["id"])
         tg.say(f"<code>{esc(full_caption(c, s))}</code>", c["id"])
     finish(v["id"])
 
 
 def full_caption(c, s):
     tags = list(dict.fromkeys(t if t.startswith("#") else "#" + t for t in s["hashtags"] + c.get("hashtags", [])))[:12]
-    return "\n\n".join(x for x in (s["caption"], c.get("footer", ""), " ".join(tags)) if x)
+    return "\n\n".join(x for x in (s["caption"], c.get("footer", "") if s.get("ai", True) else "", " ".join(tags)) if x)
 
 
 def finish(vid):
@@ -175,10 +199,13 @@ def finish(vid):
 
 def post_once():
     now, chans = core.now(), core.channels()
+    own.due_now(chans, start_posting, now.timestamp())
     for c in chans.values():
         s = None if c.get("paused") else last_slot(c, now)
         if s and core.kv(f"slot:{c['id']}", "") < s.isoformat():
-            v = one("SELECT * FROM videos WHERE channel=? AND state='ready' ORDER BY ready_at LIMIT 1", c["id"])
+            if one("SELECT 1 FROM videos WHERE channel=? AND due BETWEEN ? AND ? AND state IN ('posting','posted')", c["id"], s.timestamp() - 60, now.timestamp()):
+                core.set_kv(f"slot:{c['id']}", s.isoformat()); continue  # a video booked for this slot has used it
+            v = one("SELECT * FROM videos WHERE channel=? AND state='ready' AND due IS NULL ORDER BY ready_at LIMIT 1", c["id"])
             if v: core.set_kv(f"slot:{c['id']}", s.isoformat()); start_posting(v, c)
             else: once_a_day(f"empty:{c['id']}", f"😶 It's posting time for {esc(c['name'])}, but no video is ready.", c["id"])
     for p in q("SELECT p.*, v.channel, v.script, v.title FROM posts p JOIN videos v ON v.id=p.video WHERE p.status='due' AND p.next_try<? ORDER BY p.id", time.time()):
@@ -188,7 +215,7 @@ def post_once():
         q("UPDATE posts SET status='sending', tries=tries+1 WHERE id=?", p["id"])
         try:
             if not acc: raise RuntimeError("this account is not connected")
-            rid, url = publish.SEND[p["platform"]](acc, vdir(p["video"]) / "video.mp4", full_caption(c, s), c, s)
+            rid, url = publish.SEND[p["platform"]](acc, vdir(p["video"]) / "video.mp4", full_caption(c, s), {**c, "ai_label": s.get("ai", c.get("ai_label", True))}, s)
             q("UPDATE posts SET status='sent', remote=?, url=? WHERE id=?", rid, url, p["id"])
             tg.say(f"✅ #{p['video']} {esc(p['title'])} is on {p['platform']}\n{esc(url)}", c["id"])
         except publish.Unsure as e:
@@ -210,6 +237,7 @@ def unsure(p, c, e):
 
 def recover():
     """After a power cut: anything caught in the middle of posting is asked about, never posted twice."""
+    q("DELETE FROM videos WHERE state='intake'")  # its file is still in the inbox and is taken in again
     for p in q("SELECT p.*, v.channel FROM posts p JOIN videos v ON v.id=p.video WHERE p.status='sending'"):
         c = core.channels().get(p["channel"])
         if c: unsure(p, c, "restarted while posting")

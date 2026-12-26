@@ -1,0 +1,94 @@
+# Tests, then builds the installable app for macOS (Apple silicon and Intel), Raspberry Pi / Linux arm64 and Linux x64.
+# Every run keeps the builds as downloadable artifacts. Pushing a tag like v0.3.0 also publishes them as a GitHub release.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: "web/package-lock.json" }
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Build the setup page
+        run: npm ci --prefix web && npm run build --prefix web
+      - name: Run the tests
+        run: |
+          pip install -r requirements.txt pytest
+          npm ci --prefix studio
+          python -m pytest -q tests
+      - uses: actions/upload-artifact@v4
+        with: { name: webui, path: reelagents/webui, retention-days: 3 }
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, os: ubuntu-24.04, platform: linux/amd64 }
+          - { target: linux-arm64, os: ubuntu-24.04, platform: linux/arm64 }  # built under QEMU, so it works on every GitHub plan; slower
+          - { target: macos-arm64, os: macos-15 }
+          - { target: macos-x64, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: webui, path: reelagents/webui }
+      - name: Set up QEMU
+        if: matrix.platform == 'linux/arm64'
+        uses: docker/setup-qemu-action@v3
+        with: { platforms: arm64 }
+      - name: Build (Linux)
+        if: startsWith(matrix.target, 'linux')
+        run: docker run --rm --platform ${{ matrix.platform }} -v "$PWD:/src" -w /src python:3.12-slim-bullseye bash packaging/build-linux.sh ${{ matrix.target }}
+      - uses: actions/setup-python@v5
+        if: startsWith(matrix.target, 'macos')
+        with: { python-version: "3.12" }
+      - name: Build (macOS)
+        if: startsWith(matrix.target, 'macos')
+        run: |
+          python -m pip install -q -r requirements.txt -r packaging/requirements-build.txt
+          pyinstaller --noconfirm --clean --log-level WARN --distpath dist --workpath build packaging/reel-agents.spec
+          python packaging/smoke.py dist/reel-agents/reel-agents
+          tar -czf reel-agents-${{ matrix.target }}.tar.gz -C dist reel-agents
+      - uses: actions/upload-artifact@v4
+        with: { name: "reel-agents-${{ matrix.target }}", path: "reel-agents-${{ matrix.target }}.tar.gz", retention-days: 14 }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag matches the version
+        run: |
+          v=$(python3 -c "import re;print(re.search(r'\"(.+)\"', open('reelagents/__init__.py').read())[1])")
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME doesn't match version $v in reelagents/__init__.py"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "reel-agents-*", merge-multiple: true, path: out }
+      - name: Publish the release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cp install.sh out/
+          (cd out && sha256sum * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" out/* --title "$GITHUB_REF_NAME" --generate-notes

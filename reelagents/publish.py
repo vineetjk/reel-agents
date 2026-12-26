@@ -74,8 +74,8 @@ def youtube(acc, f, text, c, s):
     r = requests.post("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", json=body, timeout=60,
                       headers=h | {"X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": str(f.stat().st_size)})
     if not r.ok: _ok(r)
-    data = f.read_bytes()
-    d = final(lambda: requests.put(r.headers["Location"], data=data, headers=h | {"Content-Type": "video/mp4"}, timeout=900))
+    with open(f, "rb") as b:
+        d = final(lambda: requests.put(r.headers["Location"], data=b, headers=h | {"Content-Type": "video/mp4"}, timeout=1800))
     note = "" if d.get("status", {}).get("privacyStatus") == "public" else " (YouTube kept it private: your Google project is not verified yet)"
     return d["id"], f"https://youtube.com/shorts/{d['id']}{note}"
 
