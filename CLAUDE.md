@@ -6,7 +6,7 @@ A video job works only inside `work/<id>/`. Never touch `reelagents/`, `studio/`
 ## A job, step by step
 1. `git fetch origin job/<id> && git checkout -B claude/<id> origin/job/<id>`
 2. `[ -d studio/node_modules ] || npm ci --prefix studio`; if `ffmpeg` is missing, `apt-get update && apt-get install -y ffmpeg`.
-3. Read `work/<id>/job.json`: page look and cast, the chosen `style`, `notes`, and each scene's `narration`, `visual`, `speaker`, `start`, `end`.
+3. Read `work/<id>/job.json`: page look and cast, the chosen `style` and its `style_guide`, `notes`, and each scene's `narration`, `visual`, `speaker`, `start`, `end`.
    The narration is approved and already voiced: never change its words, order or timing. If `work/<id>/film.json` or `film.js` is there, this is a revision: change only what `notes` asks for.
 4. Direct the film (below), then `node studio/render.mjs work/<id> --sheet` and **look at** `out/sheet.jpg`.
    Check: does every scene show what its narration says, is anyone cropped, floating or overlapping, is text readable, do the shots vary? Fix and look again until it is right.
@@ -34,7 +34,8 @@ A video job works only inside `work/<id>/`. Never touch `reelagents/`, `studio/`
 - Cast looks live in `job.channel.cast`; `film.cast` adds one-off people. Fields: `age:"child"`, `skin`, `hair` short|bun|long|plaits|bald, `hair_color`, `outfit` shirt|kurta|tshirt|saree|panche, `top`, `bottom`, `blouse`, `accent`, `hat` peta|cap, `hat_color`, `mustache`, `beard`, `glasses`, `bindi`, `scale`.
 - Vary place, camera and action between scenes. The first 2 seconds need movement or a surprise.
 
-**Any other style (paper cutout, whiteboard, pixel art, …): write `film.js`.**
+**Any other `style`: write `film.js`.** The owner picked this look, so follow `style_guide` closely: someone who sees one still should be able to name the style. Never fall back to `cartoon3d`; if the job cannot be done in the style, report the error.
+Make it as rich as a hand-directed film: every scene has its own drawn setting, the cast acts (gestures, faces, mouths moving with `loud(t)`), something moves all the time, and cuts or camera moves follow the words (`scenes[].words` has the timing). Draw with the 2D canvas or with `THREE`, whichever suits the style. Keep the cast recognisable from `job.channel.cast`.
 ```js
 export async function create({job, film, W, H, loud}) { return { renderAt(t) { /* draw */ return canvas } } }
 ```

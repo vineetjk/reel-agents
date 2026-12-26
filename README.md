@@ -4,11 +4,11 @@ Your Raspberry Pi, run from Telegram. It does three things:
 
 1. **Schedules your own videos** for Instagram, YouTube and Facebook.
 2. **Gives you Claude Code on the Pi**, with a shell and a desktop it can see, click and type on.
-3. **Makes videos (optional):** finds ideas, writes scripts, records the voice, and has Claude render in the cloud.
+3. **Makes videos (optional):** you send one line, it replies with ideas and a style for each, and Claude makes the one you pick in the cloud.
 
         You (Telegram) ─► Pi ─┬─ your video ─► card ─► ✅ ─► posted on time
                               ├─ /claude … ─► Claude Code ─► 🔐 asks before acting ─► answer
-                              └─ idea ─► ✅ ─► Claude renders in the cloud ─► you check ─► queue
+                              └─ one line ─► ideas + styles ─► you pick ─► Claude makes it ─► you approve ─► scheduled
 
 Nothing is posted or made until you press a button.
 
@@ -76,6 +76,15 @@ Text agents, voice and posting run on the Pi; all video work happens in Claude's
 
 From here on, everything happens in Telegram.
 
+**Having a video made**
+
+1. Send one line: `/make why Mysore Pak is called Mysore Pak` (or just write it).
+2. You get 3 ideas, each with the style that would suit it best.
+3. Tap **Make it in …**, or **Another style** for the full list. You can also answer *2*, *2 in pixel art*, or a look of your own such as *2 in watercolour storybook*. `/styles` explains all 33.
+4. Claude writes the script, ElevenLabs records it, and Claude in the cloud makes the video in that style. Nothing more is needed from you until the video arrives in Telegram.
+5. **Approve for** the next free slot, or **Approve, another time**. You can also ask for changes to the picture or words, or a **New style** (same voice, new film).
+6. It is posted at that time, and you get the link.
+
 ## Connect the pages (for automatic posting)
 Until a page is connected, the bot sends you each video and its caption at posting time so you can post it by hand.
 
@@ -85,7 +94,7 @@ Until a page is connected, the bot sends you each video and its caption at posti
 
 ## Everyday use
 Write normally: *make one about Channapatna toys*, *post at 8pm instead*, *use paper cutout style*, *start a new page about space facts in English*. Changes to a page are shown to you before they are saved.
-Commands: `/upload /edit /claude /stop /new /screen /ideas /queue /status /post 12 /pause /resume /voices /voice /here`. `/here` in a Telegram group with Topics turned on (make the bot an admin) gives every page its own topic.
+Commands: `/make /styles /upload /edit /claude /stop /new /screen /ideas /queue /status /post 12 /pause /resume /voices /voice /here`. `/here` in a Telegram group with Topics turned on (make the bot an admin) gives every page its own topic.
 
 ## Good to know
 - Page settings are in `data/channels/`, general settings in `data/config.yaml`, keys in `data/secrets.json` (readable by you only, never sent to GitHub or the cloud). Back up `data/`.

@@ -1,15 +1,18 @@
 """Telegram: buttons, commands and plain messages. Everyone except the owner is ignored."""
 import re, time
 from concurrent.futures import ThreadPoolExecutor
-from . import assistant, brain, core, desktop, own, pipeline as pl, telegram as tg, voice, web
+from . import assistant, brain, core, desktop, own, pipeline as pl, styles, telegram as tg, voice, web
 from .core import one, q
 from .telegram import esc
 
 slow, media = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
 HELP = """<b>Post your own video:</b> send it here with a line such as <i>Dasara facts, tomorrow 7pm, Instagram and YouTube</i>. You get a card to check first.
+<b>Have a video made:</b> /make and one line. I reply with ideas and a style for each; tap one, or answer <i>2 in pixel art</i>. The finished video comes here for your approval, then it is scheduled.
 <b>Use the Pi:</b> /claude and what you want done.
 Or just write to me normally, in English or Kannada: <i>move #12 to Friday 6pm</i>, <i>make one about Channapatna toys</i>.
 
+/make – one line in, ideas out
+/styles – all the looks you can choose
 /upload – a link for videos over 20 MB (same Wi-Fi)
 /edit 12 tomorrow 8pm – change a scheduled video
 /claude – give Claude Code a task on the Pi
@@ -79,6 +82,34 @@ def profile_change(text, c=None):
     tg.say(f"⚙️ {esc(summary)}\n\n{diff}", c and c["id"], tg.keys([("✅ Save", f"page:save:{k}"), ("❌ Cancel", f"page:no:{k}")]))
 
 
+def from_line(c, text):
+    pl.need_studio(); tg.say("💡 Thinking of a few ways to do that. This takes a few minutes.", c["id"]); pl.offer(c, brain.ideas_from(c, text))
+
+
+def pick_idea(text):
+    """Understands "2", "idea 2" and "2 in pixel art". Returns False when the message is something else."""
+    m = re.fullmatch(r"\s*(?:idea|number|no\.?|#)?\s*(\d)\s*[.,:)–-]*\s*(in|with|as|style)?\s*(.*?)\s*", text, re.I | re.S); ids = core.kv("batch") or []
+    if not m or not 1 <= int(m[1]) <= len(ids): return False
+    i, rest = ids[int(m[1]) - 1], m[3]; style = styles.find(rest) if rest else None
+    if rest and not style and not m[2]: return False
+    if rest and not style: style = re.sub(r"\s*style$", "", rest, flags=re.I)[:200]  # a look of the owner's own
+    if not pl.approve_idea(i, style): tg.say(f"Idea {m[1]} was already handled. /queue shows what is being made.")
+    return True
+
+
+def show_styles(kind, i, cid, title):
+    b = [(n, f"{kind}:{i}:{k}") for k, (n, _) in styles.STYLES.items()]
+    tg.say(f"🎨 Pick a style for <b>{esc(title)}</b>", cid, tg.keys(*[b[x:x + 2] for x in range(0, len(b), 2)], [("✍️ Describe my own", f"{kind}:{i}:own")]))
+
+
+def restyle(i, style):
+    """Same words and voice, new look: the old film is dropped so Claude starts fresh."""
+    v = one("SELECT * FROM videos WHERE id=?", i)
+    if not q("UPDATE videos SET state='submit', style=?, notes='', rev=rev+1, tries=0, next_try=0 WHERE id=? AND state IN ('review','draft','ready')", style, i): return "Already handled"
+    for f in ("film.json", "film.js"): (core.vdir(i) / f).unlink(missing_ok=True)
+    tg.say(f"👍 Making #{i} again in {esc(styles.name(style))}.", v["channel"]); return "On it"
+
+
 def own_idea(c, text):
     pl.need_studio()
     tg.say("👍 Checking the facts for that idea…", c["id"]); pl.add_idea(c, brain.own_idea(c, text))
@@ -93,7 +124,7 @@ def free_text(text, thread):
     if a == "computer": return assistant.start(r["text"] or text)
     if a == "edit_video": return own.plan(int(r["video"]), r["text"] or text)
     if not c: return tg.say("Which page is that for? " + ", ".join(core.channels()))
-    if a == "add_idea": own_idea(c, r["text"] or text)
+    if a == "add_idea": from_line(c, r["text"] or text)
     elif a == "find_ideas": tg.say("🔎 Looking for ideas. This takes a few minutes.", c["id"]); pl.find_ideas(c)
     elif a in ("pause", "resume"): set_paused(c, a == "pause")
     elif a == "edit_channel": profile_change(text, c)
@@ -141,6 +172,12 @@ def on_message(m):
         cmd, *args = text.split(); cmd = cmd[1:].split("@")[0].lower(); c = pick(args[0] if args else "", thread)
         rest = text.split(None, 1)[1].strip() if args else ""
         if cmd == "status": tg.say(status())
+        elif cmd == "styles": tg.say("\n".join(f"<b>{esc(n)}</b>: {esc(g)}" for n, g in styles.STYLES.values()))
+        elif cmd == "make":
+            named = args and args[0] in core.channels(); line = rest.split(None, 1)[1] if named and len(args) > 1 else "" if named else rest; c = c or pick("", thread)
+            if not line: tg.say("Send the line with it, for example: /make why Mysore Pak is called Mysore Pak")
+            elif not c: tg.say("Which page? For example: /make " + next(iter(core.channels()), "page") + " " + esc(line))
+            else: background(from_line, c, line, cid=c["id"])
         elif cmd == "claude": assistant.start(rest) if rest else tg.say("Send the task with it, for example: /claude check how much disk space is left")
         elif cmd == "stop": assistant.stop()
         elif cmd == "new": core.set_kv("session", None); tg.say("🆕 Claude starts a fresh conversation with your next task.")
@@ -170,19 +207,27 @@ def on_message(m):
     if wait:
         core.set_kv("waiting", None); kind, i = wait
         if kind == "own": return background(own.plan, i, text)
+        if kind == "istyle": return None if pl.approve_idea(i, styles.find(text) or text[:200]) else tg.say("That idea was already handled.")
+        if kind == "vstyle": return restyle(i, styles.find(text) or text[:200]) == "Already handled" and tg.say("That video has already moved on, so I left it alone.")
         if kind == "idea":
             x = one("SELECT * FROM ideas WHERE id=?", i); c = core.channels()[x["channel"]]; q("UPDATE ideas SET status='changed' WHERE id=?", i)
             return background(own_idea, c, f"{x['title']}. Change it like this: {text}", cid=c["id"])
-        v = one("SELECT * FROM videos WHERE id=? AND state IN ('review','script_review','ready')", i)
+        v = one("SELECT * FROM videos WHERE id=? AND state IN ('review','script_review','draft','ready')", i)
         if not v: return tg.say("That video has already moved on, so I left it alone.")
         core.set_video(i, state="script" if kind == "words" else "submit", notes=text, rev=v["rev"] + 1, tries=0, next_try=0)
         return tg.say(f"👍 Changing #{i}. I'll send you the new version.", v["channel"])
+    if pick_idea(text): return
     background(free_text, text, thread)
 
 
 def on_button(data):
     """Returns the short text shown on the phone. Each change checks the current state, so old buttons do nothing."""
     kind, act, key, *rest = data.split(":")
+    if kind in ("istyle", "vstyle"):
+        i = int(act)
+        if key == "own": core.set_kv("waiting", [kind, i]); tg.say("Describe the look in a few words, for example: <i>watercolour storybook</i>. (/cancel to leave it)"); return ""
+        if kind == "vstyle": return restyle(i, key)
+        return "On it! The script is next." if pl.approve_idea(i, key) else "Already handled"
     if kind == "own": return own.on_button(act, int(key))
     if kind == "ok":
         a = one("SELECT * FROM approvals WHERE id=?", int(key))
@@ -192,12 +237,16 @@ def on_button(data):
     if kind == "idea":
         i = int(key)
         if act == "yes": return "On it! The script is next." if pl.approve_idea(i) else "Already handled"
+        if act == "style": x = one("SELECT * FROM ideas WHERE id=?", i); show_styles("istyle", i, x["channel"], x["title"]); return ""
         if act == "no": return "Skipped" if q("UPDATE ideas SET status='no' WHERE id=? AND status='new'", i) else "Already handled"
         core.set_kv("waiting", ["idea", i]); tg.say("What should change about this idea? (/cancel to leave it)", one("SELECT channel FROM ideas WHERE id=?", i)["channel"]); return ""
     if kind == "script": return "Recording" if q("UPDATE videos SET state='voice' WHERE id=? AND state='script_review'", int(key)) else "Already handled"
     if kind == "vid":
         i = int(key); v = one("SELECT * FROM videos WHERE id=?", i)
-        if act == "ok": return "Added to the queue" if q("UPDATE videos SET state='ready', ready_at=? WHERE id=? AND state='review'", time.time(), i) else "Already handled"
+        if act == "ok": return own.schedule(v, own.booked(v, core.channels()[v["channel"]]), "review")
+        if act in ("when", "style") and v["state"] not in ("review", "draft", "ready"): return "Already handled"
+        if act == "when": core.set_kv("waiting", ["own", i]); tg.say(f"When should #{i} go out? For example: <i>tomorrow 8pm</i>. You can change the caption or platforms in the same message. (/cancel to leave it)", v["channel"]); return ""
+        if act == "style": show_styles("vstyle", i, v["channel"], v["title"]); return ""
         if act == "drop": return "Dropped" if q("UPDATE videos SET state='dropped' WHERE id=? AND state IN ('review','script_review','ready','failed')", i) else "Already handled"
         if act == "retry":
             back = (v["error"] or "").split("|")[0]
@@ -220,7 +269,7 @@ def on_button(data):
 
 def menu():
     """Fills the list Telegram shows when you type /."""
-    tg.api("setMyCommands", commands=[{"command": k, "description": d} for k, d in (("queue", "What is scheduled and in the works"), ("upload", "Link for a big video"), ("claude", "Give Claude a task on the Pi"),
+    tg.api("setMyCommands", commands=[{"command": k, "description": d} for k, d in (("make", "One line in, video ideas out"), ("queue", "What is scheduled and in the works"), ("upload", "Link for a big video"), ("claude", "Give Claude a task on the Pi"),
            ("stop", "End Claude's task"), ("new", "Fresh Claude conversation"), ("screen", "See the Pi's desktop"), ("ideas", "Find video ideas"), ("status", "All pages at a glance"), ("help", "How this works"))])
 
 

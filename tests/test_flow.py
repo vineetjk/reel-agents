@@ -77,12 +77,13 @@ def test_idea_to_posted(env, monkeypatch):
 
     pl.work_once(); assert st()["state"] == "deliver", st()["error"]
     assert sh("git", "branch", "--list", cwd=bare).split() == ["*", "main"]  # both job branches are gone
-    pl.work_once(); assert st()["state"] == "review" and sent[-1][0] == "sendVideo"
+    pl.work_once(); assert st()["state"] == "review" and sent[-1][0] == "sendVideo" and st()["style"] == "cartoon3d"
     # a picture change makes a new revision that starts from the previous film and pays for no new voice
     bot.on_button("vid:pic:1"); bot.on_message({"text": "make it evening", "chat": {}}); n = len(calls); pl.work_once()
     assert st()["state"] == "cloud" and fired[1].endswith("-r2") and len(calls) == n
     assert "film.json" in sh("git", "ls-tree", "-r", "--name-only", f"job/{fired[1]}", cwd=bare)
-    core.set_video(1, state="review"); assert bot.on_button("vid:ok:1") == "Added to the queue"
+    core.set_video(1, state="review"); tz = ZoneInfo("Asia/Kolkata"); monkeypatch.setattr(core, "now", lambda: datetime(2026, 12, 25, 12, 0, tzinfo=tz))
+    assert bot.on_button("vid:ok:1") == "Scheduled: Fri 25 Dec, 19:00" and bot.on_button("vid:ok:1") == "Already handled"
 
     # posting: right time, once, one platform fails and recovers
     core.save_account("kartoon_kannadiga", "instagram", {"id": "i", "token": "a"}); core.save_account("kartoon_kannadiga", "facebook", {"id": "f", "token": "b"})
@@ -92,7 +93,7 @@ def test_idea_to_posted(env, monkeypatch):
         if fail["n"]: fail["n"] -= 1; raise RuntimeError("busy")
         posted.append(("fb", acc["id"], text)); return "2", "u"
     monkeypatch.setattr(publish, "SEND", {"instagram": ig, "facebook": fb})
-    tz = ZoneInfo("Asia/Kolkata"); monkeypatch.setattr(core, "now", lambda: datetime(2026, 12, 25, 18, 59, tzinfo=tz)); pl.post_once(); assert not posted
+    monkeypatch.setattr(core, "now", lambda: datetime(2026, 12, 25, 18, 59, tzinfo=tz)); pl.post_once(); assert not posted
     monkeypatch.setattr(core, "now", lambda: datetime(2026, 12, 25, 19, 1, tzinfo=tz)); pl.post_once(); pl.post_once()
     assert [p[0] for p in posted] == ["ig"] and "AI-assisted" in posted[0][2] and "#kannada" in posted[0][2]
     core.q("UPDATE posts SET next_try=0"); pl.post_once(); assert [p[0] for p in posted] == ["ig", "fb"]

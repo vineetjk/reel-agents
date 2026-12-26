@@ -1,7 +1,7 @@
 """Hands render jobs to Claude in the cloud: files travel through your private GitHub repo, the start signal through the scheduled task's API trigger."""
 import json, re, shutil, subprocess
 import requests
-from . import core
+from . import core, styles
 
 
 class Wait(Exception):
@@ -30,10 +30,11 @@ def job_id(v):
 
 def submit(v, c, script, scenes, duration, d):
     jid, cfg, r = job_id(v), core.config(), repo()
-    git("fetch", "-q", "--depth", "1", "origin", "HEAD"); git("checkout", "-q", "-f", "-B", f"job/{jid}", "FETCH_HEAD"); git("clean", "-fdq")
+    base = git("rev-parse", "--abbrev-ref", "HEAD", cwd=core.ROOT).strip()  # the version the Pi runs, so both sides follow the same rules
+    git("fetch", "-q", "--depth", "1", "origin", base); git("checkout", "-q", "-f", "-B", f"job/{jid}", "FETCH_HEAD"); git("clean", "-fdq")
     w = r / "work" / jid; shutil.rmtree(w, ignore_errors=True); w.mkdir(parents=True)
     job = {"id": jid, "title": script["title"], "size": {"width": cfg["video"]["width"], "height": cfg["video"]["height"]}, "fps": cfg["video"]["fps"], "duration": duration,
-           "style": c.get("style", "cartoon3d"), "notes": v["notes"] or "", "channel": {k: c.get(k) for k in ("name", "theme", "tone", "accent", "language", "avoid")} |
+           "style": (style := v.get("style") or styles.find(c.get("style", "")) or c.get("style") or "cartoon3d"), "style_guide": styles.guide(style), "notes": v["notes"] or "", "channel": {k: c.get(k) for k in ("name", "theme", "tone", "accent", "language", "avoid")} |
            {"cast": {k: {a: b for a, b in p.items() if a != "voice"} for k, p in c["cast"].items()}},
            "author": {"name": git("config", "user.name").strip(), "email": git("config", "user.email").strip()}, "scenes": scenes}
     (w / "job.json").write_text(json.dumps(job, ensure_ascii=False, indent=1))

@@ -1,7 +1,7 @@
 """Moves each approved idea along: script -> voice -> submit -> cloud -> review -> ready -> posted."""
 import json, shutil, time
 from datetime import datetime, timedelta
-from . import brain, cloud, core, own, publish, telegram as tg, voice, web
+from . import brain, cloud, core, own, publish, styles, telegram as tg, voice, web
 from .core import q, one, set_video, vdir
 from .telegram import esc
 
@@ -20,17 +20,30 @@ def count(cid, *states):
 
 
 # ---- ideas ----
-def show_idea(c, i, idea):
+def page_style(c): return styles.find(c.get("style", "")) or c.get("style") or "cartoon3d"
+
+
+def idea_style(c, idea): return idea.get("style") or page_style(c)
+
+
+def show_idea(c, i, idea, number=None):
+    style = idea_style(c, idea)
     src = "\n".join(f"• {esc(s)}" for s in idea["sources"])
-    m = tg.say(f"💡 <b>{esc(idea['title'])}</b>\n<i>{esc(c['name'])} · {esc(idea['format'])}</i>\n\n<b>Hook:</b> {esc(idea['hook'])}\n\n{esc(idea['story'])}\n\n<b>Why now:</b> {esc(idea['why_now'])}\n\n{src}",
-               c["id"], tg.keys([("✅ Make it", f"idea:yes:{i}"), ("✏️ Change", f"idea:edit:{i}"), ("❌ Skip", f"idea:no:{i}")]))
+    m = tg.say(f"💡 {str(number) + '. ' if number else ''}<b>{esc(idea['title'])}</b>\n<i>{esc(c['name'])} · {esc(idea['format'])}</i>\n\n<b>Hook:</b> {esc(idea['hook'])}\n\n{esc(idea['story'])}\n\n<b>Why now:</b> {esc(idea['why_now'])}\n<b>Style I'd use:</b> {esc(styles.name(style))}{' – ' + esc(idea['style_why']) if idea.get('style_why') else ''}\n\n{src}",
+               c["id"], tg.keys([(f"✅ Make it in {styles.name(style)}", f"idea:yes:{i}")], [("🎨 Another style", f"idea:style:{i}"), ("✏️ Change idea", f"idea:edit:{i}"), ("❌ Skip", f"idea:no:{i}")]))
     q("UPDATE ideas SET msg=? WHERE id=?", m, i)
 
 
-def add_idea(c, idea):
+def add_idea(c, idea, number=None):
     i = q("INSERT INTO ideas(channel,title,body,created) VALUES(?,?,?,?)", c["id"], idea["title"], json.dumps(idea, ensure_ascii=False), time.time())
-    show_idea(c, i, idea)
+    show_idea(c, i, idea, number)
     return i
+
+
+def offer(c, ideas):
+    """Shows numbered ideas; the numbers also work in a reply such as "2 in pixel art"."""
+    ids = [add_idea(c, x, n) for n, x in enumerate(ideas, 1)]; core.set_kv("batch", ids)
+    tg.say("Tap a button, or reply with the number and a style if you want another one. For example: <i>2 in pixel art</i>.", c["id"])
 
 
 def need_studio():
@@ -41,15 +54,17 @@ def find_ideas(c):
     need_studio()
     core.set_kv(f"research:{c['id']}", time.time())
     ideas = brain.research(c)
-    for x in ideas: add_idea(c, x)
-    if not ideas: tg.say("I found nothing that fits this page well today. I'll look again tomorrow.", c["id"])
+    if ideas: offer(c, ideas)
+    else: tg.say("I found nothing that fits this page well today. I'll look again tomorrow.", c["id"])
 
 
-def approve_idea(i):
+def approve_idea(i, style=None):
     """True only the first time, so a double tap makes one video."""
     if not q("UPDATE ideas SET status='yes' WHERE id=? AND status='new'", i): return False
     x = one("SELECT * FROM ideas WHERE id=?", i)
-    q("INSERT INTO videos(idea,channel,title,state,created) VALUES(?,?,?,?,?)", i, x["channel"], x["title"], "script", time.time())
+    style = style or idea_style(core.channels()[x["channel"]], json.loads(x["body"]))
+    n = q("INSERT INTO videos(idea,channel,title,state,style,created) VALUES(?,?,?,?,?,?)", i, x["channel"], x["title"], "script", style, time.time())
+    tg.say(f"🎬 Making <b>#{n} {esc(x['title'])}</b> in {esc(styles.name(style))}. I'll send you the video when it is ready.", x["channel"])
     return True
 
 
@@ -98,8 +113,10 @@ def step(v, c):
 
 def show_review(v):
     s = json.loads(v["script"])
+    slot = own.when_text(own.booked(v, core.channels()[v["channel"]]))
     tg.video(vdir(v["id"]) / "video.mp4", f"🎬 #{v['id']} {s['title']}\n\n{s['english']}", v["channel"],
-             tg.keys([("✅ Add to queue", f"vid:ok:{v['id']}")], [("🎨 Change picture", f"vid:pic:{v['id']}"), ("📝 Change words", f"vid:words:{v['id']}")], [("🗑 Drop", f"vid:drop:{v['id']}")]))
+             tg.keys([(f"✅ Approve for {slot}", f"vid:ok:{v['id']}")], [("🗓 Approve, another time", f"vid:when:{v['id']}")], [("🖼 Change picture", f"vid:pic:{v['id']}"), ("📝 Change words", f"vid:words:{v['id']}")],
+                     [("🎨 New style", f"vid:style:{v['id']}"), ("🗑 Drop", f"vid:drop:{v['id']}")]))
 
 
 def work_once():
@@ -182,10 +199,12 @@ def finish(vid):
 
 def post_once():
     now, chans = core.now(), core.channels()
-    own.due_now(chans, start_posting)
+    own.due_now(chans, start_posting, now.timestamp())
     for c in chans.values():
         s = None if c.get("paused") else last_slot(c, now)
         if s and core.kv(f"slot:{c['id']}", "") < s.isoformat():
+            if one("SELECT 1 FROM videos WHERE channel=? AND due BETWEEN ? AND ? AND state IN ('posting','posted')", c["id"], s.timestamp() - 60, now.timestamp()):
+                core.set_kv(f"slot:{c['id']}", s.isoformat()); continue  # a video booked for this slot has used it
             v = one("SELECT * FROM videos WHERE channel=? AND state='ready' AND due IS NULL ORDER BY ready_at LIMIT 1", c["id"])
             if v: core.set_kv(f"slot:{c['id']}", s.isoformat()); start_posting(v, c)
             else: once_a_day(f"empty:{c['id']}", f"😶 It's posting time for {esc(c['name'])}, but no video is ready.", c["id"])

@@ -106,7 +106,7 @@ CREATE TABLE IF NOT EXISTS usage(channel TEXT, month TEXT, kind TEXT, n INTEGER,
 CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY, task TEXT, tool TEXT, answer TEXT, created REAL);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
 """
-ADDED = {"videos": {"due": "REAL", "only": "TEXT"}}  # columns newer than the first release: own posting time, own list of platforms
+ADDED = {"videos": {"due": "REAL", "only": "TEXT", "style": "TEXT"}}  # columns newer than the first release: posting time, own list of platforms, look
 _lock, _db = threading.RLock(), {}
 
 

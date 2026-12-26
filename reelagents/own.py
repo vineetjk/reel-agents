@@ -3,7 +3,7 @@
 Telegram, the upload page and Claude on the Pi all just put a file in the inbox (plus an optional .txt with your words),
 so a restart in the middle loses nothing."""
 import json, shutil, subprocess, time, uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from . import brain, core, telegram as tg
 from .core import one, q, set_video, vdir
@@ -117,6 +117,30 @@ def when_text(due):
     return f"{datetime.fromtimestamp(due, core.now().tzinfo):%a %d %b, %H:%M}" if due else "next free slot"
 
 
+def next_free(c, vid=0):
+    """The page's next posting time that no other scheduled video has."""
+    now = core.now(); taken = {round(r["due"] / 60) for r in q("SELECT due FROM videos WHERE channel=? AND state='ready' AND due IS NOT NULL AND id<>?", c["id"], vid)}
+    skip = one("SELECT COUNT(*) n FROM videos WHERE channel=? AND state='ready' AND due IS NULL AND id<>?", c["id"], vid)["n"]  # older videos still waiting in line
+    for day in (now + timedelta(days=n) for n in range(400)):
+        if core.DAYS[day.weekday()] not in c["schedule"]["days"]: continue
+        for t in sorted(map(str, c["schedule"]["times"])):
+            s = day.replace(hour=int(t[:2]), minute=int(t[3:]), second=0, microsecond=0).timestamp()
+            if s <= now.timestamp() + 60 or round(s / 60) in taken: continue
+            if not skip: return s
+            skip -= 1
+
+
+def booked(v, c):
+    """The video's own time while it is still ahead, otherwise the next free slot."""
+    return v["due"] if v["due"] and v["due"] > core.now().timestamp() else next_free(c, v["id"])
+
+
+def schedule(v, due, *states):
+    """Books the video once; a second tap does nothing."""
+    if not q(f"UPDATE videos SET state='ready', due=?, ready_at=? WHERE id=? AND state IN ({','.join('?' * len(states))})", due, time.time(), v["id"], *states): return "Already handled"
+    tg.say(f"📅 <b>#{v['id']} {esc(v['title'])}</b> is scheduled for {when_text(due)}.\nTo move it: <code>/edit {v['id']} tomorrow 8pm</code>", v["channel"]); return f"Scheduled: {when_text(due)}"
+
+
 def read_time(s, now):
     """'' = next free slot, 'now' = at once, otherwise local date and time."""
     if not s: return None
@@ -128,7 +152,7 @@ def read_time(s, now):
 
 def plan(i, text):
     """Turns the owner's words into a draft card. Nothing is scheduled until the card's button is pressed."""
-    v = one("SELECT * FROM videos WHERE id=? AND state IN ('draft','ready')", i)
+    v = one("SELECT * FROM videos WHERE id=? AND state IN ('draft','review','ready')", i)
     if not v: return tg.say(f"#{i} has already moved on, so I left it alone.")
     chans, old, note = core.channels(), json.loads(v["script"]) if v["script"] else None, ""
     if not chans: return tg.say("There are no pages yet. Tell me about one first, then send this again.")
@@ -148,7 +172,7 @@ def plan(i, text):
     if off: note = f"{', '.join(off)} is turned off for this page, so I left it out."; use = [p for p in use if p in on(c)]
     if not use: return ask_for_plan(i, f"{note} This page can post to: {', '.join(on(c)) or 'nothing yet'}.")
     s = {"scenes": [], "english": "", "doubts": [], "ai": c.get("ai_label", True), **(old or {}), "title": r["title"][:120], "youtube_title": r["title"][:95], "caption": r["caption"], "hashtags": r["hashtags"][:10]}
-    if q("UPDATE videos SET channel=?, title=?, due=?, only=?, script=?, state='draft' WHERE id=? AND state IN ('draft','ready')",
+    if q("UPDATE videos SET channel=?, title=?, due=?, only=?, script=?, state='draft' WHERE id=? AND state IN ('draft','review','ready')",
          cid, s["title"], due, json.dumps(use), json.dumps(s, ensure_ascii=False), i): card(i, note)
 
 
@@ -156,7 +180,7 @@ def card(i, note=""):
     from .pipeline import full_caption
     v = one("SELECT * FROM videos WHERE id=?", i); c = core.channels()[v["channel"]]; s = json.loads(v["script"])
     where = ", ".join(p + ("" if c["platforms"][p] == "api" and core.accounts(c["id"]).get(p) else " (I'll send it to you to post)") for p in json.loads(v["only"]))
-    tg.say((f"⚠️ {esc(note)}\n\n" if note else "") + f"🗓 <b>#{i} {esc(v['title'])}</b>\n<b>When:</b> {when_text(v['due'])}\n<b>Page:</b> {esc(c['name'])}\n<b>Where:</b> {esc(where)}\n\n{esc(full_caption(c, s))}\n\n<i>Not scheduled until you press the button.</i>",
+    tg.say((f"⚠️ {esc(note)}\n\n" if note else "") + f"🗓 <b>#{i} {esc(v['title'])}</b>\n<b>When:</b> {when_text(v['due'] or next_free(c, i))}\n<b>Page:</b> {esc(c['name'])}\n<b>Where:</b> {esc(where)}\n\n{esc(full_caption(c, s))}\n\n<i>Not scheduled until you press the button.</i>",
            c["id"], tg.keys([("✅ Schedule it", f"own:ok:{i}"), ("✏️ Change", f"own:edit:{i}")], [(f"🤖 AI label: {'on' if s['ai'] else 'off'}", f"own:ai:{i}"), ("🗑 Drop", f"own:drop:{i}")]))
 
 
@@ -168,15 +192,15 @@ def on_button(act, i):
     if not v["script"]: ask_for_plan(i); return ""
     if act == "ai":
         s = json.loads(v["script"]); s["ai"] = not s["ai"]; set_video(i, script=json.dumps(s, ensure_ascii=False)); card(i); return f"AI label {'on' if s['ai'] else 'off'}"
-    if v["due"] and v["due"] < time.time() - LATE: ask_for_plan(i, "That time has passed."); return "Pick a new time"
-    return f"Scheduled: {when_text(v['due'])}" if q("UPDATE videos SET state='ready', ready_at=? WHERE id=? AND state='draft'", time.time(), i) else "Already handled"
+    if v["due"] and v["due"] < core.now().timestamp() - LATE: ask_for_plan(i, "That time has passed."); return "Pick a new time"
+    return schedule(v, v["due"] or next_free(core.channels()[v["channel"]], i), "draft")
 
 
-def due_now(chans, start):
+def due_now(chans, start, now):
     """Starts every video whose own time has come."""
-    for v in q("SELECT * FROM videos WHERE state='ready' AND due IS NOT NULL AND due<=? ORDER BY due", time.time()):
+    for v in q("SELECT * FROM videos WHERE state='ready' AND due IS NOT NULL AND due<=? ORDER BY due", now):
         c = chans.get(v["channel"])
         if not c or c.get("paused"): continue
-        if time.time() - v["due"] > LATE:
+        if now - v["due"] > LATE:
             if q("UPDATE videos SET state='draft' WHERE id=? AND state='ready'", v["id"]): card(v["id"], "I missed this time (the Pi was off or the page was paused). Press Change to pick a new one, or say “now”.")
         else: start(v, c)

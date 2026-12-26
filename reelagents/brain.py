@@ -1,7 +1,7 @@
 """The text agents. Each is one `claude -p` call on the Pi, signed in with your Claude plan."""
 import json, re, subprocess
 import yaml
-from . import core
+from . import core, styles
 
 
 class Busy(Exception):
@@ -59,7 +59,10 @@ def history(cid):
             "\n\nHOW PAST VIDEOS DID\n" + ("\n".join(f"- {r['title']} | {r['platform']} | {r['stats']}" for r in perf) or "- nothing yet"))
 
 
-IDEA = obj(title=S, hook=S, story=S, why_now=S, format=S, sources=arr(S))
+IDEA = obj(title=S, hook=S, story=S, why_now=S, format=S, style={"type": "string", "enum": list(styles.STYLES)}, style_why=S, sources=arr(S))
+STYLE_RULE = lambda: f"""style = the id of the look that would make this idea work best, and style_why = the reason in under 12 words. Choose for the story, not by habit, and use a different look for each idea unless the owner named one.
+STYLES
+{styles.menu()}"""
 
 
 def research(c, n=5):
@@ -69,7 +72,8 @@ def research(c, n=5):
 Today is {core.now():%A %d %B %Y}. Search the web for what this page's audience is watching, searching and talking about now, and for festivals, anniversaries and seasons in the next 3 weeks.
 Look at which short-video formats and hooks are working in this niche. Learn from the pattern; do not copy anyone's video.
 Suggest {n} different ideas that fit the page theme exactly. For each: title (English, short), hook (first spoken line, in {c['language']}), story (2-3 English sentences on what happens),
-why_now (the evidence that people care, honest if it is weak), format (e.g. question and answer, myth check, mini story), sources (1-3 full URLs you actually opened that support the facts)."""
+why_now (the evidence that people care, honest if it is weak), format (e.g. question and answer, myth check, mini story), sources (1-3 full URLs you actually opened that support the facts).
+{STYLE_RULE()}"""
     ideas = ask(p, obj(ideas=arr(IDEA)), web=True)["ideas"][:n]
     ok = ask(f"""{brief(c)}
 IDEAS
@@ -80,11 +84,22 @@ You are the theme guard. For each idea in order, say whether it truly belongs on
     return [i for i, v in zip(ideas, ok) if v["ok"] and all(re.match(r"https?://", s) for s in i["sources"])]
 
 
+def ideas_from(c, text, n=3):
+    """The owner's one line becomes a few different ideas to choose from."""
+    return ask(f"""{brief(c)}
+The page owner sent this line: {text}
+
+Suggest {n} clearly different videos made from that line: another angle, story or format each time, all true to what they asked. If the line already names one exact video, idea 1 is that video. Check the facts on the web.
+title in English, hook = first spoken line in {c['language']}, story = 2-3 English sentences on what happens, why_now = why viewers would care, format = e.g. mini story, myth check, question and answer, sources = 1-3 full URLs you opened.
+{STYLE_RULE()}""", obj(ideas=arr(IDEA)), web=True)["ideas"][:n]
+
+
 def own_idea(c, text):
     return ask(f"""{brief(c)}
 The page owner wants this video: {text}
 
-Turn it into one idea. Check the facts on the web. Keep the owner's intent. title in English, hook in {c['language']}, story in English, sources = URLs you opened.""", IDEA, web=True)
+Turn it into one idea. Check the facts on the web. Keep the owner's intent. title in English, hook in {c['language']}, story in English, sources = URLs you opened.
+{STYLE_RULE()}""", IDEA, web=True)
 
 
 SCRIPT = obj(title=S, scenes=arr(obj(speaker=S, narration=S, visual=S)), caption=S, hashtags=arr(S), youtube_title=S, english=S)
@@ -159,6 +174,7 @@ def route(text, state):
 
 Owner's message: {text}
 
+add_idea = they give a line, topic or wish for a video to be made.
 Pick one action. channel = a page id from the state, or "" if none or unclear. video = the video number for edit_video, else 0. text = for computer, edit_video, add_idea, new_channel, edit_channel: the full request in the owner's words; for answer: your short reply, using only the state above.
 computer = work for Claude Code on the Raspberry Pi itself: files, programs, the browser or desktop, or carrying on such a task. edit_video = change the time, page, platforms or caption of a numbered video.
 Use answer to ask which page is meant when it is unclear.""", obj(action={"type": "string", "enum": ACTIONS}, channel=S, video=N, text=S))

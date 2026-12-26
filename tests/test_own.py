@@ -1,6 +1,6 @@
 """Your own videos, the upload page, and Claude Code on the Pi. ffmpeg, HTTP and the Claude Code program are real; its API, Telegram and the platforms are stand-ins."""
 import json, os, shutil, sqlite3, subprocess, sys, threading, time
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
 import pytest, requests
@@ -38,7 +38,7 @@ def test_video_is_scheduled_and_posted_on_time(env, monkeypatch):
     assert bot.on_button("own:ok:1").startswith("Scheduled") and bot.on_button("own:ok:1") == "Already handled"
     monkeypatch.setattr(pl, "last_slot", lambda c, now: now)  # a normal slot must not take a video with its own time
     pl.post_once(); assert v()["state"] == "ready" and not out
-    real = time.time; monkeypatch.setattr(time, "time", lambda: real() + 7230); pl.post_once(); pl.post_once()
+    real = core.now; monkeypatch.setattr(core, "now", lambda: real() + timedelta(seconds=7230)); pl.post_once(); pl.post_once()
     assert v()["state"] == "posted" and len(out) == 1 and out[0][0] and out[0][2] is False and "AI-assisted" not in out[0][1]
     assert [p["platform"] for p in core.q("SELECT * FROM posts")] == ["instagram"]
 
@@ -52,7 +52,7 @@ def test_missed_time_is_asked_about(env, monkeypatch):
 def test_video_without_words_and_changes(env, monkeypatch):
     tmp, sent = env; seen = planner(monkeypatch); monkeypatch.setattr(bot, "background", lambda f, *a, cid=None: f(*a))
     arrive(tmp); assert core.kv("waiting") == ["own", 1] and not seen
-    bot.on_message({"text": "about Dasara", "chat": {}}); assert "next free slot" in sent[-1][1]["text"] and "you to post" in sent[-1][1]["text"]
+    bot.on_message({"text": "about Dasara", "chat": {}}); assert "19:00" in sent[-1][1]["text"] and "you to post" in sent[-1][1]["text"]
     bot.on_message({"text": "/edit 1 only YouTube", "chat": {}}); assert seen[-1][0] == "only YouTube" and seen[-1][1]["caption"] == "ದಸರಾ!"
     monkeypatch.setattr(brain, "plan_post", lambda *a: (_ for _ in ()).throw(brain.Busy("limit"))); before = core.one("SELECT * FROM videos")
     own.plan(1, "8pm"); assert core.one("SELECT * FROM videos") == before
