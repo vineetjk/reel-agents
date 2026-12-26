@@ -78,7 +78,8 @@ def test_idea_to_posted(env, monkeypatch):
 
     pl.work_once(); assert st()["state"] == "deliver", st()["error"]
     assert sh("git", "branch", "--list", cwd=bare).split() == ["*", "main"]  # both job branches are gone
-    pl.work_once(); assert st()["state"] == "review" and sent[-1][0] == "sendVideo" and st()["style"] == "cartoon3d"
+    n = len(sent); pl.work_once(); assert st()["state"] == "review" and st()["style"] == "cartoon3d"
+    assert [m for m, _ in sent[n:]] == ["sendVideo", "editMessageText"]  # the video, then its progress message moves on to "Your OK"
     # a picture change makes a new revision that starts from the previous film and pays for no new voice
     bot.on_button("vid:pic:1"); bot.on_message({"text": "make it evening", "chat": {}}); n = len(calls); pl.work_once()
     assert st()["state"] == "cloud" and fired[1].endswith("-r2") and len(calls) == n
