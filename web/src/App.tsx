@@ -12,6 +12,8 @@ import { OverviewPage } from "@/pages/overview"
 import { PagesPage } from "@/pages/pages"
 import { SettingsPage } from "@/pages/settings"
 import { StudioPage } from "@/pages/studio"
+import { SchedulePage } from "@/pages/schedule"
+import { StylesPage } from "@/pages/styles"
 import { TelegramPage } from "@/pages/telegram"
 
 type Session = { claimed: boolean; signed_in: boolean; version: string }
@@ -39,11 +41,13 @@ export default function App() {
     claude: <ClaudePage refresh={refresh} />,
     telegram: <TelegramPage overview={overview} refresh={refresh} />,
     pages: <PagesPage refresh={refresh} />,
+    schedule: <SchedulePage />,
+    styles: <StylesPage />,
     accounts: <AccountsPage refresh={refresh} />,
     studio: <StudioPage refresh={refresh} />,
-    settings: <SettingsPage />,
+    settings: <SettingsPage overview={overview} refresh={refresh} />,
     activity: <ActivityPage />,
   }
   const current = pages[path] ? path : "overview"
-  return <Shell current={current} overview={overview}>{pages[current]}</Shell>
+  return <Shell current={current} overview={overview} refresh={refresh}>{pages[current]}</Shell>
 }

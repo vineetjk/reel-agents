@@ -6,6 +6,7 @@ root = os.path.abspath(os.path.join(SPECPATH, ".."))
 assert os.path.exists(os.path.join(root, "reelagents/webui/index.html")), "Build the setup page first: npm ci --prefix web && npm run build --prefix web"
 datas = [(os.path.join(root, "reelagents/webui"), "reelagents/webui"), (os.path.join(root, "config.example.yaml"), "."), (os.path.join(root, "channels"), "channels")]
 datas += [(os.path.join(root, "deploy", f), "deploy") for f in ("desktop.sh", "ROUTINE_PROMPT.txt", "cloud-setup.sh")]
+datas += [(os.path.join(root, "studio/kit/fonts"), "studio/kit/fonts")]  # lettering on the style pictures
 datas += collect_data_files("tzdata")
 
 a = Analysis([os.path.join(SPECPATH, "entry.py")], pathex=[root], datas=datas, hiddenimports=collect_submodules("reelagents") + ["tzdata"],

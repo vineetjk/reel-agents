@@ -1,18 +1,20 @@
 """Telegram: buttons, commands and plain messages. Everyone except the owner is ignored."""
 import re, time
 from concurrent.futures import ThreadPoolExecutor
-from . import assistant, brain, core, desktop, own, pipeline as pl, styles, telegram as tg, voice, web
+from . import assistant, brain, core, desktop, own, pipeline as pl, styles, stylelab, telegram as tg, voice, web
 from .core import one, q
 from .telegram import esc
 
 slow, media = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
-HELP = """<b>Post your own video:</b> send it here with a line such as <i>Dasara facts, tomorrow 7pm, Instagram and YouTube</i>. You get a card to check first.
+HELP = """<b>Post your own video:</b> send it here with a line such as <i>Dasara facts, tomorrow 7pm, Instagram and YouTube</i>, and your caption and hashtags if you have them. Send it as a file (📎 › File) so Telegram doesn't shrink it. You get a card to check first. Over 20 MB: /upload, or the Schedule screen on the setup page.
 <b>Have a video made:</b> /make and one line. I reply with ideas and a style for each; tap one, or answer <i>2 in pixel art</i>. The finished video comes here for your approval, then it is scheduled.
 <b>Use the Pi:</b> /claude and what you want done.
 Or just write to me normally, in English or Kannada: <i>move #12 to Friday 6pm</i>, <i>make one about Channapatna toys</i>.
 
 /make – one line in, ideas out
-/styles – all the looks you can choose
+/styles – pictures of every look · /styles 12 – one look bigger
+/newstyle Devotional – teach me a look from your videos, pictures or links
+/types – which look each kind of video uses
 /upload – a link for videos over 20 MB (same Wi-Fi)
 /edit 12 tomorrow 8pm – change a scheduled video
 /claude – give Claude Code a task on the Pi
@@ -98,7 +100,7 @@ def pick_idea(text):
 
 
 def show_styles(kind, i, cid, title):
-    b = [(n, f"{kind}:{i}:{k}") for k, (n, _) in styles.STYLES.items()]
+    b = [(n, f"{kind}:{i}:{k}") for k, (n, _) in list(styles.library().items())[:98]]
     tg.say(f"🎨 Pick a style for <b>{esc(title)}</b>", cid, tg.keys(*[b[x:x + 2] for x in range(0, len(b), 2)], [("✍️ Describe my own", f"{kind}:{i}:own")]))
 
 
@@ -123,6 +125,10 @@ def free_text(text, thread):
     if a == "new_channel": return profile_change(text)
     if a == "computer": return assistant.start(r["text"] or text)
     if a == "edit_video": return own.plan(int(r["video"]), r["text"] or text)
+    if a == "new_style":
+        stylelab.start(r["text"])
+        if stylelab.URL.search(text): stylelab.add_text(text)
+        return
     if not c: return tg.say("Which page is that for? " + ", ".join(core.channels()))
     if a == "add_idea": from_line(c, r["text"] or text)
     elif a == "find_ideas": tg.say("🔎 Looking for ideas. This takes a few minutes.", c["id"]); pl.find_ideas(c)
@@ -144,8 +150,14 @@ def voices():
 
 
 def on_file(m, f, name, mime):
-    """A video goes to the inbox to be scheduled; any other file goes to Claude's workspace."""
+    """A video goes to the inbox to be scheduled; any other file goes to Claude's workspace. While a new style is being learned, videos and pictures are its references."""
     text, video = (m.get("caption") or "").strip(), mime.startswith("video/")
+    learn = stylelab.caption_name(text) if (video or mime.startswith("image/")) else None
+    if learn is not None and not stylelab.active(): stylelab.start(learn)
+    if stylelab.active() and (video or mime.startswith("image/")):
+        if f.get("file_size", 0) > 20_000_000: return tg.say("That file is over 20 MB, the most Telegram lets a bot fetch. Send a shorter clip or a few screenshots of the look.")
+        stylelab.folder().mkdir(parents=True, exist_ok=True); part = stylelab.folder() / ("incoming.mp4" if video else "incoming.img")
+        tg.download(f["file_id"], part); return stylelab.add_file(part, mime)
     if f.get("file_size", 0) > 20_000_000:
         return tg.say(f"That file is over 20 MB, the most Telegram lets a bot fetch. On the Pi's Wi-Fi, open this and send it there (works for 30 minutes):\n{web.link('up')}" if video else "That file is over 20 MB, the most Telegram lets a bot fetch.")
     if video:
@@ -172,7 +184,10 @@ def on_message(m):
         cmd, *args = text.split(); cmd = cmd[1:].split("@")[0].lower(); c = pick(args[0] if args else "", thread)
         rest = text.split(None, 1)[1].strip() if args else ""
         if cmd == "status": tg.say(status())
-        elif cmd == "styles": tg.say("\n".join(f"<b>{esc(n)}</b>: {esc(g)}" for n, g in styles.STYLES.values()))
+        elif cmd == "styles": background(stylelab.show, rest)
+        elif cmd == "newstyle": stylelab.start(rest)
+        elif cmd == "done" and stylelab.active(): background(stylelab.done)
+        elif cmd == "types": stylelab.show_types(rest)
         elif cmd == "make":
             named = args and args[0] in core.channels(); line = rest.split(None, 1)[1] if named and len(args) > 1 else "" if named else rest; c = c or pick("", thread)
             if not line: tg.say("Send the line with it, for example: /make why Mysore Pak is called Mysore Pak")
@@ -183,7 +198,7 @@ def on_message(m):
         elif cmd == "new": core.set_kv("session", None); tg.say("🆕 Claude starts a fresh conversation with your next task.")
         elif cmd == "screen": background(screen)
         elif cmd == "upload": tg.say(f"Open this on the same Wi-Fi as the Pi (works for 30 minutes):\n{web.link('up')}")
-        elif cmd == "cancel": tg.say("OK, left as it was.")
+        elif cmd == "cancel": stylelab.cancel() if stylelab.active() else None; tg.say("OK, left as it was.")
         elif cmd == "edit":
             if len(args) > 1 and args[0].isdigit(): background(own.plan, int(args[0]), rest.split(None, 1)[1])
             else: tg.say("Send it like this: /edit 12 tomorrow 8pm, only Instagram")
@@ -216,6 +231,7 @@ def on_message(m):
         if not v: return tg.say("That video has already moved on, so I left it alone.")
         core.set_video(i, state="script" if kind == "words" else "submit", notes=text, rev=v["rev"] + 1, tries=0, next_try=0)
         return tg.say(f"👍 Changing #{i}. I'll send you the new version.", v["channel"])
+    if stylelab.active(): return media.submit(guarded, stylelab.add_text, text)
     if pick_idea(text): return
     background(free_text, text, thread)
 
@@ -229,6 +245,10 @@ def on_button(data):
         if kind == "vstyle": return restyle(i, key)
         return "On it! The script is next." if pl.approve_idea(i, key) else "Already handled"
     if kind == "own": return own.on_button(act, int(key))
+    if kind == "nstyle": return stylelab.on_button(act)
+    if kind == "upd":
+        from . import updates
+        return updates.from_button(act, key)
     if kind == "ok":
         a = one("SELECT * FROM approvals WHERE id=?", int(key))
         if not a or not q("UPDATE approvals SET answer=? WHERE id=? AND answer IS NULL", "no" if act == "no" else "yes", a["id"]): return "Already handled"
@@ -269,7 +289,7 @@ def on_button(data):
 
 def menu():
     """Fills the list Telegram shows when you type /."""
-    tg.api("setMyCommands", commands=[{"command": k, "description": d} for k, d in (("make", "One line in, video ideas out"), ("queue", "What is scheduled and in the works"), ("upload", "Link for a big video"), ("claude", "Give Claude a task on the Pi"),
+    tg.api("setMyCommands", commands=[{"command": k, "description": d} for k, d in (("make", "One line in, video ideas out"), ("styles", "Pictures of every look"), ("newstyle", "Teach me a new look"), ("types", "Look for each kind of video"), ("queue", "What is scheduled and in the works"), ("upload", "Link for a big video"), ("claude", "Give Claude a task on the Pi"),
            ("stop", "End Claude's task"), ("new", "Fresh Claude conversation"), ("screen", "See the Pi's desktop"), ("ideas", "Find video ideas"), ("status", "All pages at a glance"), ("help", "How this works"))])
 
 

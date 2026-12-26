@@ -62,6 +62,10 @@ def submit(v, c, script, scenes, duration, d):
            "style": (style := v.get("style") or styles.find(c.get("style", "")) or c.get("style") or "cartoon3d"), "style_guide": styles.guide(style), "notes": v["notes"] or "", "channel": {k: c.get(k) for k in ("name", "theme", "tone", "accent", "language", "avoid")} |
            {"cast": {k: {a: b for a, b in p.items() if a != "voice"} for k, p in c["cast"].items()}},
            "author": {"name": git("config", "user.name").strip(), "email": git("config", "user.email").strip()}, "scenes": scenes}
+    pics = styles.refs(style)[:4]  # the owner's own style: the pictures it was learned from go along, for Claude to look at
+    if pics:
+        (w / "style").mkdir(); job["style_refs"] = []
+        for k, p in enumerate(pics, 1): shutil.copy(p, w / "style" / f"ref-{k}.jpg"); job["style_refs"].append(f"style/ref-{k}.jpg")
     (w / "job.json").write_text(json.dumps(job, ensure_ascii=False, indent=1))
     for f in ("voice.mp3", "audio.m4a"): shutil.copy(d / f, w / f)
     for f in ("film.json", "film.js"):

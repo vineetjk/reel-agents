@@ -9,7 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Field, PageHeader, SecretInput, Spinner, fail } from "@/components/common"
-import { api, type Settings } from "@/lib/api"
+import { useUpdate } from "@/components/update"
+import { api, type Overview, type Settings, type UpdateState } from "@/lib/api"
 import { useAction, useApi } from "@/lib/hooks"
 import { useTheme } from "@/lib/theme"
 
@@ -25,7 +26,42 @@ function ModelSelect({ id, value, onChange }: { id: string; value: string; onCha
   )
 }
 
-export function SettingsPage() {
+function UpdatesCard({ overview, refresh }: { overview: Overview | null; refresh: () => void }) {
+  const { s, busy, check, setLocal } = useUpdate(overview?.update, refresh)
+  const [token, setToken] = React.useState("")
+  const [saving, setSaving] = React.useState(false)
+  const saveToken = async (e: React.FormEvent) => {
+    e.preventDefault(); setSaving(true)
+    try { const r = await api.put<UpdateState>("/api/update/token", { token }); setLocal(r); setToken(""); refresh(); toast[r.error ? "error" : "success"](r.error ?? "Token saved.") } catch (e) { fail(e) } finally { setSaving(false) }
+  }
+  const forget = async () => { try { setLocal(await api.del<UpdateState>("/api/update/token")); refresh(); toast.success("Token removed.") } catch (e) { fail(e) } }
+  const when = s?.checked ? new Date(s.checked * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "not yet"
+  return (
+    <Card>
+      <CardHeader><CardTitle>Updates</CardTitle><CardDescription>This machine looks for a new release every 6 hours. When one is out, you get a message in Telegram and a banner here, and you choose when to update.</CardDescription></CardHeader>
+      <CardContent className="grid gap-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
+          <div className="space-y-1 text-sm">
+            <div><span className="font-medium">v{s?.current ?? "…"}</span>{s?.newer ? <> · <span className="text-brand font-medium">{s.latest} is available</span></> : s?.latest ? " · newest" : ""}</div>
+            <div className="text-muted-foreground text-xs">Last checked: {when}{s?.error ? ` · ${s.error}` : ""}</div>
+          </div>
+          <Button variant="outline" onClick={check} disabled={busy}>{busy ? <Spinner /> : null}Check now</Button>
+        </div>
+        <form onSubmit={saveToken} className="grid gap-3">
+          <Field label="GitHub token" htmlFor="ght" hint="Needed while the repo is private. Make a fine-grained token at github.com › Settings › Developer settings, for this repo only, with Contents: Read-only. It stays on this machine.">
+            <SecretInput id="ght" value={token} onChange={e => setToken(e.target.value)} saved={s?.token_saved} placeholder="github_pat_…" />
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" disabled={!token || saving}>{saving && <Spinner />}Save token</Button>
+            {s?.token_saved && <Button type="button" variant="ghost" onClick={forget}>Remove</Button>}
+          </div>
+        </form>
+      </CardContent>
+    </Card>
+  )
+}
+
+export function SettingsPage({ overview, refresh }: { overview: Overview | null; refresh: () => void }) {
   const s = useApi<Settings>("/api/settings")
   const [v, setV] = React.useState<Settings | null>(null)
   const [pw, setPw] = React.useState({ current: "", new: "" })
@@ -46,6 +82,7 @@ export function SettingsPage() {
   return (
     <div className="grid grid-cols-1 gap-6">
       <PageHeader title="Settings" description="These apply to every page." />
+      <UpdatesCard overview={overview} refresh={refresh} />
       <Card>
         <CardHeader><CardTitle>General</CardTitle></CardHeader>
         <CardContent className="grid gap-5 sm:grid-cols-2">

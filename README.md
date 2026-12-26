@@ -52,7 +52,7 @@ From then on you run everything from Telegram. The setup page is only for change
 
 <p align="center"><img src="docs/screenshots/overview-phone.png" width="260" alt="The Overview on a phone"><br><sub>It works on a phone too.</sub></p>
 
-Useful commands: `reel-agents service status`, `reel-agents doctor`, `reel-agents test-cloud`. Logs: `journalctl -u reel-agents -f` (Linux) or `~/Library/Logs/reel-agents.log` (macOS). To update, run the installer again; your settings stay. To remove: `reel-agents service uninstall`, then delete `~/.reel-agents`.
+Useful commands: `reel-agents service status`, `reel-agents doctor`, `reel-agents test-cloud`. Logs: `journalctl -u reel-agents -f` (Linux) or `~/Library/Logs/reel-agents.log` (macOS). **Updates:** the app checks for a new release every 6 hours. You get a Telegram message with **Update now** and a banner on the setup page; the update downloads the release for your machine, checks it against the release's checksums and restarts, keeping your settings and videos. While the repo is private, save a fine-grained GitHub token (this repo only, Contents: read-only) under **Settings › Updates**. You can still update by running the installer again. To remove: `reel-agents service uninstall`, then delete `~/.reel-agents`.
 
 **From source instead** (for working on the code): `git clone`, then `bash deploy/install.sh`. It needs Node 20.19+ to build the setup page.
 
@@ -88,18 +88,24 @@ From here on, everything happens in Telegram.
 **Having a video made**
 
 1. Send one line: `/make why Mysore Pak is called Mysore Pak` (or just write it).
-2. You get 3 ideas, each with the style that would suit it best.
-3. Tap **Make it in …**, or **Another style** for the full list. You can also answer *2*, *2 in pixel art*, or a look of your own such as *2 in watercolour storybook*. `/styles` explains all 33.
+2. You get 3 ideas, each with a style: the one you set for that kind of video (see **Styles** below), or else the one that suits the story best.
+3. Tap **Make it in …**, or **Another style** for the full list. You can also answer *2*, *2 in pixel art*, *2 in 12* (a style's number) or a look of your own such as *2 in watercolour storybook*.
 4. Claude writes the script, ElevenLabs records it, and Claude in the cloud makes the video in that style. Nothing more is needed from you until the video arrives in Telegram.
 5. **Approve for** the next free slot, or **Approve, another time**. You can also ask for changes to the picture or words, or a **New style** (same voice, new film).
 6. It is posted at that time, and you get the link.
+
+**Styles**
+
+- `/styles` sends numbered pictures of every look. `/styles 12` shows one bigger with how it is drawn. A style's tile shows a sample sketch until a video is made in it, then a frame from that video.
+- **Your own styles:** send `/newstyle Devotional`, then 1 to 5 videos, pictures or links that show the look, then `/done`. Claude studies them, writes how to draw that look and shows you; tap **Save**. You can also send a video with the caption *new style Devotional*. Videos and pictures work best: Instagram often blocks reading reels from a link. The references travel with each video job, so Claude in the cloud can look at them.
+- **A style for each kind of video:** `/types` lists the kinds (devotional, history, festivals…) and their styles; `/types devotional 34` sets one. Or use the **Styles** screen on the setup page, where you can also add kinds and remove your own styles.
 
 ## Connect the pages (for automatic posting)
 Until a page is connected, the bot sends you each video and its caption at posting time so you can post it by hand. Connect them on the setup page under **Connections**. Google locks API uploads as private until it has audited your project, so YouTube starts as "send to me": request the audit, and after it passes switch YouTube to automatic on the Pages screen. The terminal commands `reel-agents connect <page> meta|youtube` still work too.
 
 ## Everyday use
 Write normally: *make one about Channapatna toys*, *post at 8pm instead*, *use paper cutout style*, *start a new page about space facts in English*. Changes to a page are shown to you before they are saved.
-Commands: `/make /styles /upload /edit /claude /stop /new /screen /ideas /queue /status /post 12 /pause /resume /voices /voice /here`. `/here` in a Telegram group with Topics turned on (make the bot an admin) gives every page its own topic.
+Commands: `/make /styles /newstyle /types /upload /edit /claude /stop /new /screen /ideas /queue /status /post 12 /pause /resume /voices /voice /here`. `/here` in a Telegram group with Topics turned on (make the bot an admin) gives every page its own topic.
 
 ## Good to know
 - Everything is in the data folder: `~/.local/share/reel-agents` on Linux, `~/Library/Application Support/reel-agents` on macOS, `data/` in a source checkout. Page settings are in `channels/`, general settings in `config.yaml`, keys in `secrets.json` (readable by you only, never sent to GitHub or the cloud or back to the browser). Back it up.

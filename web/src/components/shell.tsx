@@ -1,8 +1,9 @@
 import * as React from "react"
-import { BotIcon, ClapperboardIcon, CpuIcon, LayoutDashboardIcon, LinkIcon, LogOutIcon, MenuIcon, MonitorIcon, MoonIcon, ScrollTextIcon, SettingsIcon, SparklesIcon, SunIcon, TvMinimalPlayIcon } from "lucide-react"
+import { BotIcon, CalendarClockIcon, ClapperboardIcon, CpuIcon, LayoutDashboardIcon, LinkIcon, LogOutIcon, MenuIcon, MonitorIcon, MoonIcon, PaletteIcon, ScrollTextIcon, SettingsIcon, SparklesIcon, SunIcon, TvMinimalPlayIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { Separator } from "@/components/ui/separator"
+import { UpdateBanner } from "@/components/update"
 import { api, type Overview } from "@/lib/api"
 import { useTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
@@ -13,6 +14,8 @@ export const NAV = [
   { path: "claude", label: "Claude Code", icon: SparklesIcon, step: "claude" },
   { path: "telegram", label: "Telegram", icon: BotIcon, step: "telegram" },
   { path: "pages", label: "Pages", icon: TvMinimalPlayIcon, step: "pages" },
+  { path: "schedule", label: "Schedule", icon: CalendarClockIcon, step: null },
+  { path: "styles", label: "Styles", icon: PaletteIcon, step: null },
   { path: "accounts", label: "Connections", icon: LinkIcon, step: "accounts" },
   { path: "studio", label: "Video studio", icon: ClapperboardIcon, step: "studio" },
   { path: "settings", label: "Settings", icon: SettingsIcon, step: null },
@@ -63,14 +66,14 @@ function Nav({ current, overview, onPick }: { current: string; overview: Overvie
   )
 }
 
-export function Shell({ current, overview, children }: { current: string; overview: Overview | null; children: React.ReactNode }) {
+export function Shell({ current, overview, refresh, children }: { current: string; overview: Overview | null; refresh: () => void; children: React.ReactNode }) {
   const [open, setOpen] = React.useState(false)
   const logout = async () => { await api.post("/api/auth/logout").catch(() => {}); window.location.hash = "/"; window.location.reload() }
   const footer = (
     <div className="grid gap-3">
       <Separator />
       <div className="flex items-center justify-between gap-2 px-1">
-        <div className="text-muted-foreground min-w-0 truncate text-xs">v{overview?.version ?? "…"} · {overview ? `${overview.system.os} ${overview.system.arch}` : ""}</div>
+        <div className="text-muted-foreground min-w-0 truncate text-xs">{overview?.update?.newer && <a href="#/settings" className="bg-brand mr-1.5 inline-block size-1.5 rounded-full align-middle" aria-label={`Update ${overview.update.latest} available`} title={`${overview.update.latest} is available`} />}v{overview?.version ?? "…"} · {overview ? `${overview.system.os} ${overview.system.arch}` : ""}</div>
         <div className="flex">
           <ThemeSwitch />
           <Button variant="ghost" size="icon" onClick={logout} aria-label="Sign out" title="Sign out"><LogOutIcon /></Button>
@@ -102,7 +105,7 @@ export function Shell({ current, overview, children }: { current: string; overvi
           {footer}
         </SheetContent>
       </Sheet>
-      <main id="main" tabIndex={-1} className="outline-none mx-auto w-full min-w-0 max-w-5xl px-4 py-6 sm:px-6 lg:px-10 lg:py-10">{children}</main>
+      <main id="main" tabIndex={-1} className="outline-none mx-auto w-full min-w-0 max-w-5xl px-4 py-6 sm:px-6 lg:px-10 lg:py-10"><UpdateBanner state={overview?.update} refresh={refresh} />{children}</main>
     </div>
   )
 }

@@ -15,7 +15,7 @@ import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { Field, PageHeader, Spinner, fail } from "@/components/common"
-import { api, type Mode, type Page, type Platform } from "@/lib/api"
+import { api, type Mode, type Page, type Platform, type StyleLibrary } from "@/lib/api"
 import { useAction, useApi } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
@@ -172,7 +172,7 @@ function Editor({ page, styles, saved, removed }: { page: Page; styles: { id: st
 
 export function PagesPage({ refresh }: { refresh: () => void }) {
   const pages = useApi<Page[]>("/api/pages")
-  const styles = useApi<{ id: string; name: string }[]>("/api/styles")
+  const styles = useApi<StyleLibrary>("/api/styles")
   const [pick, setPick] = React.useState<string | null>(null)
   const current = pages.data?.find(x => x.id === pick) ?? pages.data?.[0]
   const update = (p: Page) => { pages.set(list => (list ?? []).map(x => x.id === p.id ? p : x)); refresh() }
@@ -191,7 +191,7 @@ export function PagesPage({ refresh }: { refresh: () => void }) {
               ))}
             </div>
           )}
-          {current && <Editor key={current.id} page={current} styles={styles.data ?? [{ id: "cartoon3d", name: "3D Cartoon" }]} saved={update} removed={() => { pages.reload(); setPick(null); refresh() }} />}
+          {current && <Editor key={current.id} page={current} styles={styles.data?.styles ?? [{ id: "cartoon3d", name: "3D Cartoon" }]} saved={update} removed={() => { pages.reload(); setPick(null); refresh() }} />}
         </>
       )}
     </div>
