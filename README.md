@@ -99,8 +99,9 @@ From here on, everything happens in Telegram.
 **Styles**
 
 - `/styles` sends numbered pictures of every look. `/styles 12` shows one bigger with how it is drawn. A style's tile shows a sample sketch until a video is made in it, then a frame from that video.
+- **Looks from finished reels:** Painted Legend, Turning World, Paper Story, Mysuru Poster, Sticker Cutout, Torn Paper 3D, Glossy 3D Toon, Oil Lamp Theatre and Fantasy 3D come with pictures from real reels, which travel with each video job.
 - **Your own styles:** send `/newstyle Devotional`, then 1 to 5 videos, pictures or links that show the look, then `/done`. Claude studies them, writes how to draw that look and shows you; tap **Save**. You can also send a video with the caption *new style Devotional*. Videos and pictures work best: Instagram often blocks reading reels from a link. The references travel with each video job, so Claude in the cloud can look at them.
-- **A style for each kind of video:** `/types` lists the kinds (devotional, history, festivals…) and their styles; `/types devotional 34` sets one. Or use the **Styles** screen on the setup page, where you can also add kinds and remove your own styles.
+- **A style for each kind of video:** `/types` lists the kinds (devotional, history, festivals…) and their styles; `/types devotional 34` sets one (34 is Painted Legend). Or use the **Styles** screen on the setup page, where you can also add kinds and remove your own styles.
 
 ## Connect the pages (for automatic posting)
 Until a page is connected, the bot sends you each video and its caption at posting time so you can post it by hand. Connect them on the setup page under **Connections**. Google locks API uploads as private until it has audited your project, so YouTube starts as "send to me": request the audit, and after it passes switch YouTube to automatic on the Pages screen. The terminal commands `reel-agents connect <page> meta|youtube` still work too.

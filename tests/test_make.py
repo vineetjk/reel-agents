@@ -22,7 +22,7 @@ def test_line_to_ideas_to_choice(env, monkeypatch):
     say("2"); assert "already handled" in sent[-1][1]["text"] and len(vids()) == 1
     say("1 in watercolour storybook style"); assert vids()[-1] == ("Idea 1", "watercolour storybook")
     bot.on_button("idea:style:3"); buttons = [b for r in sent[-1][1]["reply_markup"]["inline_keyboard"] for b in r]
-    assert len(buttons) == len(styles.STYLES) + 1 <= 100 and all(len(b["callback_data"].encode()) <= 64 for b in buttons)
+    assert len(buttons) == len(styles.library()) + 1 <= 100 and all(len(b["callback_data"].encode()) <= 64 for b in buttons)
     assert bot.on_button("istyle:3:blueprint").startswith("On it") and vids()[-1] == ("Idea 3", "blueprint") and bot.on_button("istyle:3:clay") == "Already handled"
 
 
