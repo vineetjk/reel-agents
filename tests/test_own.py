@@ -192,8 +192,18 @@ def test_only_one_task_and_files(env, monkeypatch, tmp_path):
 
 def test_programs_get_the_machines_own_libraries():
     """The installed Linux app's starter sets LD_LIBRARY_PATH to its own libraries; ffmpeg and the rest must not inherit that."""
-    assert core.system_env({"LD_LIBRARY_PATH": "/app/_internal", "LD_LIBRARY_PATH_ORIG": "/usr/lib/extra", "A": "1"}) == {"LD_LIBRARY_PATH": "/usr/lib/extra", "A": "1"}
-    assert core.system_env({"LD_LIBRARY_PATH": "/app/_internal", "A": "1"}) == {"A": "1"}
+    assert core.system_env({"LD_LIBRARY_PATH": "/app/_internal", "LD_LIBRARY_PATH_ORIG": "/usr/lib/extra", "A": "1"}, bundle="/app/_internal") == {"LD_LIBRARY_PATH": "/usr/lib/extra", "A": "1"}
+    assert core.system_env({"LD_LIBRARY_PATH": "/app/_internal", "A": "1"}, bundle="/app/_internal") == {"A": "1"}
+
+
+def test_a_restarted_app_does_not_hand_its_bundle_back(tmp_path):
+    """After "Update now" the new copy is started by the old one, so the saved original setting points at an app bundle too."""
+    new, old = tmp_path / "app/_internal", tmp_path / "app.old/_internal"
+    for d in (new, old): d.mkdir(parents=True); (d / "base_library.zip").write_bytes(b"")
+    env = {"LD_LIBRARY_PATH": str(new), "LD_LIBRARY_PATH_ORIG": str(new)}
+    assert core.system_env(env, bundle=str(new)) == {}
+    env = {"LD_LIBRARY_PATH": str(new), "LD_LIBRARY_PATH_ORIG": f"{old}{os.pathsep}/opt/cuda/lib"}
+    assert core.system_env(env, bundle=str(new)) == {"LD_LIBRARY_PATH": "/opt/cuda/lib"}
 
 
 def test_an_unreadable_file_says_why(tmp_path):
