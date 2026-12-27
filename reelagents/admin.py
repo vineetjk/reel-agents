@@ -636,9 +636,36 @@ def _own_do(f):
 
 @route("GET", r"/api/videos/(\d+)/still")
 def _video_still(h, m, b):
-    f = core.DATA / "videos" / m[1] / "still.jpg"
-    if not f.exists(): raise Problem("No picture yet.")
+    f = _own().still(int(m[1])) if (core.DATA / "videos" / m[1]).is_dir() else None
+    if not f: raise Problem("No picture yet.")
     h.send(200, f.read_bytes(), "image/jpeg", {"Cache-Control": "no-cache"})
+
+
+@route("GET", r"/api/videos/(\d+)/video")
+def _video_file(h, m, b):
+    """The video itself, for the player on the Schedule screen. Byte ranges, so phones can play and seek without loading all of it."""
+    f = core.DATA / "videos" / m[1] / "video.mp4"
+    if not f.is_file(): raise Problem("No video yet.")
+    size = f.stat().st_size; start, end, code = 0, size - 1, 200
+    r = re.fullmatch(r"bytes=(\d*)-(\d*)", (h.headers.get("Range") or "").strip())
+    if r and (r[1] or r[2]):
+        if r[1]: start, end = int(r[1]), min(int(r[2]) if r[2] else size - 1, size - 1)
+        else: start = max(0, size - int(r[2]))
+        if start > end or start >= size:
+            h.send_response(416); h.send_header("Content-Range", f"bytes */{size}"); h.send_header("Content-Length", "0"); h.end_headers(); return
+        code = 206
+    h.send_response(code)
+    head = {**SECURITY, "Content-Type": "video/mp4", "Content-Length": str(end - start + 1), "Accept-Ranges": "bytes", "Cache-Control": "no-cache"}
+    if code == 206: head["Content-Range"] = f"bytes {start}-{end}/{size}"
+    for k, v in head.items(): h.send_header(k, v)
+    h.end_headers()
+    if h.command == "HEAD": return
+    with open(f, "rb") as src:
+        src.seek(start); left = end - start + 1
+        while left:
+            chunk = src.read(min(left, 1 << 20))
+            if not chunk: break
+            h.wfile.write(chunk); left -= len(chunk)
 
 
 UPLOAD_LIMIT = 2_000_000_000
