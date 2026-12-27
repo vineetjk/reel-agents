@@ -1,7 +1,7 @@
 """Telegram: buttons, commands and plain messages. Everyone except the owner is ignored."""
 import json, re, time
 from concurrent.futures import ThreadPoolExecutor
-from . import apptools, assistant, brain, core, desktop, own, pipeline as pl, progress, styles, stylelab, telegram as tg, voice, web
+from . import apptools, assistant, brain, core, desktop, own, pipeline as pl, progress, styles, stylelab, telegram as tg, versions, voice, web
 from .core import one, q
 from .telegram import esc
 
@@ -24,6 +24,7 @@ Shortcuts, if you like them:
 /ideas – find ideas now
 /queue – what is being made and what is ready
 /video 12 – where video 12 is, step by step, with Claude's cloud run
+/versions 12 – every look video 12 was made in; pick the one to post
 /status – all pages at a glance
 /post 12 – post video 12 now
 /pause and /resume – stop or start a page
@@ -106,11 +107,52 @@ def show_styles(kind, i, cid, title):
 
 
 def restyle(i, style):
-    """Same words and voice, new look: the old film is dropped so Claude starts fresh."""
+    """Same words and voice, new look: the old film is dropped so Claude starts fresh. The video made so far stays as a version to go back to."""
     v = one("SELECT * FROM videos WHERE id=?", i)
+    if v and v["state"] in ("review", "draft", "ready"): versions.adopt(v)
     if not q("UPDATE videos SET state='submit', style=?, notes='', rev=rev+1, tries=0, next_try=0 WHERE id=? AND state IN ('review','draft','ready')", style, i): return "Already handled"
     for f in ("film.json", "film.js"): (core.vdir(i) / f).unlink(missing_ok=True)
-    tg.say(f"👍 Making #{i} again in {esc(styles.name(style))}.", v["channel"]); return "On it"
+    kept = len(versions.all_of(i))
+    tg.say(f"👍 Making #{i} again in {esc(styles.name(style))}." + (f" The {kept} version{'s' if kept > 1 else ''} made so far {'stay' if kept > 1 else 'stays'}, so you can go back to {'one of them' if kept > 1 else 'it'}." if kept else ""), v["channel"]); return "On it"
+
+
+def show_versions(i):
+    """Every kept version of a video: their pictures in one album, then a button to use each one and one to watch it. Nothing is made again."""
+    v = one("SELECT * FROM videos WHERE id=?", i)
+    if not v: return tg.say(f"There is no video #{i}.")
+    kept = versions.listing(v)
+    if len(kept) < 2: return tg.say(f"#{i} has only one version so far. 🎨 New style on its card makes another, and this one stays.", v["channel"])
+    rows = versions.all_of(i)
+    tg.album([x["dir"] / "still.jpg" for x in rows if (x["dir"] / "still.jpg").exists()], f"🗂 #{i} {v['title']}: {len(kept)} versions, in the order they were made", v["channel"])
+    lines = [f"{'✅' if x['current'] else '▫️'} <b>{esc(versions.label(x))}</b> · {esc(x['when'])}" + (" · <i>goes out</i>" if x["current"] else "") for x in kept]
+    can = v["state"] in versions.PICKABLE
+    keys = [[(("✅ Using " if x["current"] else "Use ") + f"{x['n']} · {(x['style'] or 'same look')[:18]}", f"ver:use:{i}:{x['n']}"), (f"▶️ Watch {x['n']}", f"ver:see:{i}:{x['n']}")] for x in kept]
+    tip = ("Use one and it becomes the video that is posted, at the same time. Nothing is made again and no credits are used."
+           + ("\n<i>Earlier words</i> means it was made before the words changed: its voice says the old lines." if any(x["old_words"] for x in kept) else "")) if can else \
+          f"#{i} is {pl.LABEL.get(v['state'], v['state'])} now, so you can watch these but not switch."
+    tg.say("\n".join(lines) + "\n\n" + tip, v["channel"], tg.keys(*keys))
+
+
+def use_version(i, n):
+    try: v, x, changed = versions.pick(i, n)
+    except ValueError as e: tg.say(f"⚠️ {esc(e)}"); return "Not changed"
+    if not changed: return f"Version {n} is already the one"
+    item = next(y for y in versions.listing(v) if y["n"] == x["n"])
+    c = core.channels().get(v["channel"])
+    if v["state"] == "review": pl.show_review(v)  # the card to approve, now with the version you picked
+    else:
+        when = own.when_text(v["due"]) if v["due"] else (own.when_text(own.in_line(v, c)) if c and v["state"] == "ready" else "")
+        tg.say(f"🗂 #{i} now uses version {x['n']}: {esc(item['style'] or 'same look')}." + (f" It still goes out {esc(when)}." if v["state"] == "ready" and when else ""), v["channel"])
+    progress.update(i)
+    return f"Using version {x['n']}"
+
+
+def watch_version(i, n):
+    f = versions.file(i, n, "video.mp4"); v = one("SELECT * FROM videos WHERE id=?", i)
+    if not f or not v: return tg.say(f"Version {n} of #{i} isn't here any more.")
+    x = next((y for y in versions.listing(v) if y["n"] == int(n)), None)
+    tg.video(f, f"▶️ #{i} version {n}: {x['style'] if x and x['style'] else 'same look'}", v["channel"],
+             tg.keys([("✅ Use this one", f"ver:use:{i}:{n}")]) if v["state"] in versions.PICKABLE and x and not x["current"] else None)
 
 
 def own_idea(c, text):
@@ -143,6 +185,7 @@ def do_ask(k, x):
     elif k == "pause_page": set_paused(c, x["paused"])
     elif k == "page_settings": background(profile_change, x["request"], c)
     elif k == "learn_style": stylelab.start(x.get("name", ""))
+    elif k == "show_versions": background(show_versions, int(x["video"]))
     elif k == "offer_post_now":
         v = one("SELECT * FROM videos WHERE id=? AND state='ready'", x["video"])
         if v: tg.say(f"📤 Post <b>#{v['id']} {esc(v['title'])}</b> now?", v["channel"], tg.keys([("📤 Post now", f"vid:now:{v['id']}"), ("Not now", f"vid:later:{v['id']}")]))
@@ -221,6 +264,9 @@ def on_message(m):
             if len(args) > 1 and args[0].isdigit(): background(own.plan, int(args[0]), rest.split(None, 1)[1])
             else: tg.say("Send it like this: /edit 12 tomorrow 8pm, only Instagram")
         elif cmd == "queue": tg.say(queue())
+        elif cmd == "versions":
+            if args and args[0].isdigit(): background(show_versions, int(args[0]))
+            else: tg.say("Send /versions and a video number, for example /versions 12. /queue shows them.")
         elif cmd == "video":
             v = one("SELECT * FROM videos WHERE id=?", int(args[0])) if args and args[0].isdigit() else None
             if v and v["idea"] is not None: progress.update(v["id"], fresh=True)
@@ -252,6 +298,7 @@ def on_message(m):
             return background(own_idea, c, f"{x['title']}. Change it like this: {text}", cid=c["id"])
         v = one("SELECT * FROM videos WHERE id=? AND state IN ('review','script_review','draft','ready')", i)
         if not v: return tg.say("That video has already moved on, so I left it alone.")
+        if v["state"] != "script_review": versions.adopt(v)  # the video as it is now stays as a version to go back to
         core.set_video(i, state="script" if kind == "words" else "submit", notes=text, rev=v["rev"] + 1, tries=0, next_try=0)
         return tg.say(f"👍 Changing #{i}. I'll send you the new version.", v["channel"])
     if stylelab.active(): return media.submit(guarded, stylelab.add_text, text)
@@ -268,6 +315,11 @@ def on_button(data):
         if kind == "vstyle": return restyle(i, key)
         return "On it! The script is next." if pl.approve_idea(i, key) else "Already handled"
     if kind == "own": return own.on_button(act, int(key))
+    if kind == "ver":
+        i = int(key)
+        if act == "list": background(show_versions, i); return ""
+        if act == "see": media.submit(guarded, watch_version, i, int(rest[0])); return "Sending it"
+        if act == "use": return use_version(i, int(rest[0]))
     if kind == "nstyle": return stylelab.on_button(act)
     if kind == "upd":
         from . import updates
@@ -314,7 +366,7 @@ def on_button(data):
 
 def menu():
     """Fills the list Telegram shows when you type /."""
-    tg.api("setMyCommands", commands=[{"command": k, "description": d} for k, d in (("make", "One line in, video ideas out"), ("styles", "Pictures of every look"), ("newstyle", "Teach me a new look"), ("types", "Look for each kind of video"), ("queue", "What is scheduled and in the works"), ("video", "Where one video is, step by step"), ("upload", "Link for a big video"),
+    tg.api("setMyCommands", commands=[{"command": k, "description": d} for k, d in (("make", "One line in, video ideas out"), ("styles", "Pictures of every look"), ("newstyle", "Teach me a new look"), ("types", "Look for each kind of video"), ("queue", "What is scheduled and in the works"), ("video", "Where one video is, step by step"), ("versions", "Every look a video was made in"), ("upload", "Link for a big video"),
            ("stop", "Stop Claude's answer or task"), ("new", "Fresh Claude conversation"), ("screen", "See the Pi's desktop"), ("ideas", "Find video ideas"), ("status", "All pages at a glance"), ("help", "How this works"))])
 
 

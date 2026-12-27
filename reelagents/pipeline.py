@@ -1,7 +1,7 @@
 """Moves each approved idea along: script -> voice -> submit -> cloud -> review -> ready -> posted."""
 import json, shutil, time
 from datetime import datetime, timedelta
-from . import brain, cloud, core, own, progress, publish, styles, telegram as tg, voice, web
+from . import brain, cloud, core, own, progress, publish, styles, telegram as tg, versions, voice, web
 from .core import q, one, set_video, vdir
 from .telegram import esc
 
@@ -133,6 +133,7 @@ def step(v, c):
         set_video(v["id"], state="submit", tries=0, error=None)
     elif v["state"] == "submit":
         if one("SELECT COUNT(*) n FROM videos WHERE state='cloud'")["n"] >= cfg["render"]["parallel"]: return False
+        versions.adopt(v, words=False)  # the video it had so far stays as a version you can go back to (usually kept already by the button that asked for the remake)
         s, tf = json.loads(v["script"]), d / "timing.json"
         if voice.by() == "pi" and not tf.exists(): set_video(v["id"], state="voice"); return True  # switched to this machine before the voice was made
         if tf.exists() and (voice.by() == "pi" or not voice.todo(c, s, d)):  # the voice is done: only the drawing goes to the cloud
@@ -152,7 +153,10 @@ def step(v, c):
         tf = d / "timing.json"
         if res.get("ok") and not tf.exists(): bad = ["Claude in the cloud sent no timing.json, so the voice timing is unknown"]
         else: bad = [res.get("error", "it reported a problem")] if not res.get("ok") else cloud.check_video(d / "video.mp4", json.loads(tf.read_text())["duration"], cfg["video"])
-        if not bad: set_video(v["id"], state="deliver", tries=0, error=None, notes=""); styles.note_made(v["style"], d / "video.mp4")
+        if not bad:
+            note = "" if (v["notes"] or "").startswith("The last attempt failed") else (v["notes"] or "").split("\nThe last attempt failed")[0].strip()
+            versions.save(v, note)  # kept beside the earlier looks; it becomes the one that is posted unless you pick another
+            set_video(v["id"], state="deliver", tries=0, error=None, notes=""); styles.note_made(v["style"], d / "video.mp4")
         cloud.cleanup(v)
         if bad: raise RuntimeError("; ".join(bad))
     elif v["state"] == "deliver":  # its own step, so a dropped upload to Telegram never causes a second render
@@ -172,9 +176,12 @@ def count_voice(v, c, script, d):
 def show_review(v):
     s = json.loads(v["script"])
     slot = own.when_text(own.booked(v, core.channels()[v["channel"]]))
-    tg.video(vdir(v["id"]) / "video.mp4", f"🎬 #{v['id']} {s['title']}\n\n{s['english']}", v["channel"],
-             tg.keys([(f"✅ Approve for {slot}", f"vid:ok:{v['id']}")], [("🗓 Approve, another time", f"vid:when:{v['id']}")], [("🖼 Change picture", f"vid:pic:{v['id']}"), ("📝 Change words", f"vid:words:{v['id']}")],
-                     [("🎨 New style", f"vid:style:{v['id']}"), ("🗑 Drop", f"vid:drop:{v['id']}")]))
+    kept = versions.listing(v); cur = next((x for x in kept if x["current"]), None)
+    rows = [[(f"✅ Approve for {slot}", f"vid:ok:{v['id']}")], [("🗓 Approve, another time", f"vid:when:{v['id']}")], [("🖼 Change picture", f"vid:pic:{v['id']}"), ("📝 Change words", f"vid:words:{v['id']}")],
+            [("🎨 New style", f"vid:style:{v['id']}"), ("🗑 Drop", f"vid:drop:{v['id']}")]]
+    if len(kept) > 1: rows.insert(2, [(f"🗂 All {len(kept)} versions", f"ver:list:{v['id']}")])
+    which = f"\n\nVersion {cur['n']} of {len(kept)}: {cur['style'] or styles.name(v['style'])}" if cur and len(kept) > 1 else ""
+    tg.video(vdir(v["id"]) / "video.mp4", f"🎬 #{v['id']} {s['title']}\n\n{s['english']}{which}", v["channel"], tg.keys(*rows))
 
 
 def work_once():
@@ -310,5 +317,6 @@ def daily():
     for p in q("SELECT p.*, v.channel FROM posts p JOIN videos v ON v.id=p.video WHERE p.status='sent' AND p.remote IS NOT NULL AND p.created>?", time.time() - 30 * 86400):
         try: q("UPDATE posts SET stats=? WHERE id=?", json.dumps(publish.stats(p["platform"], core.accounts(p["channel"])[p["platform"]], p["remote"])), p["id"])
         except Exception as e: core.log("stats", p["platform"], repr(e))
+    versions.tidy()  # a week after posting, only the version that went out stays
     for v in q("SELECT id FROM videos WHERE (state='posted' AND posted_at<?) OR state='dropped'", time.time() - core.config()["keep_days"] * 86400):
         shutil.rmtree(core.DATA / "videos" / str(v["id"]), ignore_errors=True)

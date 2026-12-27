@@ -77,6 +77,7 @@ def test_idea_to_posted(env, monkeypatch):
     sh("git", "add", "-f", f"work/{jid}/film.json", f"work/{jid}/out", cwd=cl); sh("git", "-c", "user.name=V", "-c", "user.email=v@e", "commit", "-qm", "r", cwd=cl); sh("git", "push", "-q", "origin", f"claude/{jid}", cwd=cl)
 
     pl.work_once(); assert st()["state"] == "deliver", st()["error"]
+    assert st()["version"] == 1 and (core.vdir(1) / "versions/1/video.mp4").exists()  # every finished render is kept as a version (versions.py)
     assert sh("git", "branch", "--list", cwd=bare).split() == ["*", "main"]  # both job branches are gone
     n = len(sent); pl.work_once(); assert st()["state"] == "review" and st()["style"] == "cartoon3d"
     assert [m for m, _ in sent[n:]] == ["sendVideo", "editMessageText"]  # the video, then its progress message moves on to "Your OK"
