@@ -71,7 +71,8 @@ export type MadeVideo = {
 }
 
 export type OwnVideo = {
-  id: number; state: "intake" | "draft" | "ready" | "posting" | "posted" | "failed"; title: string; page: string | null; caption: string; hashtags: string[]
+  id: number; state: "intake" | "draft" | "review" | "ready" | "posting" | "posted" | "failed"; made: boolean; style: string; title: string; post_title: string; page: string | null; caption: string; hashtags: string[]
   platforms: Platform[]; ai: boolean; due: number | null; due_local: string; when: string | null; slot: string | null; error: string | null
-  info: { seconds?: number; width?: number; height?: number }; still: boolean; preview: string
+  info: { seconds?: number; width?: number; height?: number }; still: boolean; video: boolean; preview: string
+  posts: { platform: Platform; status: string; url: string | null }[]
 }

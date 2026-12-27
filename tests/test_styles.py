@@ -182,14 +182,19 @@ def test_schedule_own_videos_from_the_setup_page(env, monkeypatch, tmp_path):
     except ValueError as e: assert "caption" in str(e)
     try: own.web_set(vid, {"page": "kartoon_kannadiga", "caption": "x", "platforms": ["youtube"], "when": "2026-12-26T09:00"}); raise AssertionError
     except ValueError as e: assert "passed" in str(e)
-    own.web_set(vid, {"page": "kartoon_kannadiga", "caption": "ಮೈಸೂರು ದಸರಾ!\nLine two", "hashtags": "dasara #mysuru", "platforms": ["instagram", "youtube"], "when": "2026-12-27T19:30", "ai": False})
+    assert next(x for x in own.web_list() if x["id"] == vid)["post_title"] == ""  # the file's name is never offered as the title
+    try: own.web_set(vid, {"page": "kartoon_kannadiga", "caption": "x", "platforms": ["youtube"]}); raise AssertionError
+    except ValueError as e: assert "title" in str(e)
+    own.web_set(vid, {"page": "kartoon_kannadiga", "title": "  Mysuru   Dasara facts ", "caption": "ಮೈಸೂರು ದಸರಾ!\nLine two", "hashtags": "dasara #mysuru", "platforms": ["instagram", "youtube"], "when": "2026-12-27T19:30", "ai": False})
     v = next(x for x in own.web_list() if x["id"] == vid)
+    sc = json.loads(core.one("SELECT script FROM videos WHERE id=?", vid)["script"])
+    assert v["post_title"] == "Mysuru Dasara facts" and sc["youtube_title"] == "Mysuru Dasara facts" and sc["title"] == "Mysuru Dasara facts"
     assert v["caption"] == "ಮೈಸೂರು ದಸರಾ!\nLine two" and v["hashtags"] == ["#dasara", "#mysuru"] and v["platforms"] == ["instagram", "youtube"] and not v["ai"] and v["when"] == "Sun 27 Dec, 19:30"
     assert v["preview"].startswith("ಮೈಸೂರು ದಸರಾ!\nLine two") and "#dasara" in v["preview"] and "AI-assisted" not in v["preview"]
     assert own.web_schedule(vid) == "Sun 27 Dec, 19:30" and "scheduled for Sun 27 Dec, 19:30" in sent[-1][1]["text"]
     try: own.web_schedule(vid); raise AssertionError
     except ValueError: pass
-    own.web_set(vid, {"page": "kartoon_kannadiga", "caption": "new", "platforms": ["instagram"], "when": ""})  # still scheduled, now at the next free slot
+    own.web_set(vid, {"page": "kartoon_kannadiga", "title": "Dasara", "caption": "new", "platforms": ["instagram"], "when": ""})  # still scheduled, now at the next free slot
     row = core.one("SELECT * FROM videos WHERE id=?", vid); assert row["state"] == "ready" and row["due"] > 0
     own.web_unschedule(vid); assert core.one("SELECT state FROM videos WHERE id=?", vid)["state"] == "draft"
     own.web_drop(vid); assert core.one("SELECT state FROM videos WHERE id=?", vid)["state"] == "dropped" and not any(x["id"] == vid for x in own.web_list())
@@ -226,3 +231,55 @@ def test_telegram_upload_retries_and_falls_back(env, monkeypatch):
     try: tg.api("sendMediaGroup", media=[])
     except RuntimeError as e: msg = str(e)
     assert "SECRET" not in msg and "Connection reset by peer" in msg and msg.startswith("Telegram sendMediaGroup: ConnectionError")
+
+
+def test_videos_scheduled_in_telegram_show_on_the_schedule_screen(env, monkeypatch, tmp_path):
+    """A video Claude made and the owner approved in Telegram is on the Schedule screen, plays there, and changes made there reach the bot."""
+    import json, requests
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from reelagents import bot, own, pipeline as pl
+    from tests.test_flow import IDEA, SCRIPT
+    _, sent = env
+    monkeypatch.setattr(core, "now", lambda: datetime(2026, 12, 26, 12, 0, tzinfo=ZoneInfo("Asia/Kolkata")))  # a Saturday; the page posts Sun/Mon/Wed/Fri at 19:00
+    idea = core.q("INSERT INTO ideas(channel,title,body,status,created) VALUES('kartoon_kannadiga','Peta',?,'yes',0)", json.dumps(IDEA))
+    vid = core.q("INSERT INTO videos(idea,channel,title,state,style,script,created) VALUES(?,'kartoon_kannadiga','Peta','review','cartoon3d',?,0)", idea, json.dumps(SCRIPT, ensure_ascii=False))
+    clip(core.vdir(vid) / "video.mp4")
+    v = next(x for x in own.web_list() if x["id"] == vid); assert v["state"] == "review" and v["made"]  # still waiting for the owner's OK: shown as waiting, with a Schedule button
+    assert bot.on_button(f"vid:ok:{vid}").startswith("Scheduled")  # approved in Telegram: its own time is the next free slot
+    v = next(x for x in own.web_list() if x["id"] == vid)
+    assert v["made"] and v["state"] == "ready" and v["when"] == "Sun 27 Dec, 19:00" and v["caption"] == "ನಮ್ಮ ಪೇಟ" and v["hashtags"] == ["#peta"]
+    assert v["post_title"] == "Peta <story>" and v["video"] and v["still"] and v["style"] and v["platforms"] and v["preview"].startswith("ನಮ್ಮ ಪೇಟ")
+    # the picture is taken from the video the first time it's asked for; the video plays in pieces
+    monkeypatch.setenv("REEL_PORT", "8198"); server = admin.start_server("127.0.0.1"); token = admin.new_session()
+    try:
+        s = requests.Session(); s.trust_env = False; s.cookies.set(admin.COOKIE, token); base = f"http://127.0.0.1:8198/api/videos/{vid}"
+        assert s.get(base + "/still").headers["Content-Type"] == "image/jpeg" and (core.vdir(vid) / "still.jpg").exists()
+        size = (core.vdir(vid) / "video.mp4").stat().st_size
+        full = s.get(base + "/video"); assert full.status_code == 200 and len(full.content) == size and full.headers["Accept-Ranges"] == "bytes"
+        part = s.get(base + "/video", headers={"Range": "bytes=10-19"}); assert part.status_code == 206 and part.content == full.content[10:20] and part.headers["Content-Range"] == f"bytes 10-19/{size}"
+        tail = s.get(base + "/video", headers={"Range": "bytes=-5"}); assert tail.status_code == 206 and tail.content == full.content[-5:]
+        assert s.get(base + "/video", headers={"Range": f"bytes={size}-"}).status_code == 416
+        assert s.get("http://127.0.0.1:8198/api/videos/999/video").status_code == 400
+        s.cookies.clear(); assert s.get(base + "/video").status_code == 401
+    finally: server.shutdown()
+    # edited on the page: the caption is kept as typed, the YouTube title Claude wrote stays, the bot is told the new time
+    try: own.web_set(vid, {"page": "other_page", "caption": "x", "platforms": ["instagram"]}); raise AssertionError
+    except ValueError as e: assert "stays on the page" in str(e)
+    own.web_set(vid, {"page": "kartoon_kannadiga", "title": "Peta <story>", "caption": "ಹೊಸ caption", "hashtags": "#mysuru", "platforms": ["instagram"], "when": "2026-12-28T08:30"})
+    row = core.one("SELECT * FROM videos WHERE id=?", vid); sc = json.loads(row["script"])
+    assert row["state"] == "ready" and sc["caption"] == "ಹೊಸ caption" and sc["hashtags"] == ["#mysuru"] and sc["youtube_title"] == "Peta <story>" and sc["scenes"] == SCRIPT["scenes"]
+    assert any("now goes out Mon 28 Dec, 08:30 (from the setup page)" in m[1].get("text", "") for m in sent[-3:])
+    assert core.kv(f"progress:{vid}")  # the made video's progress message shows the new time
+    # "next posting time": it goes back in the page's queue, and the page says when that is
+    own.web_set(vid, {"page": "kartoon_kannadiga", "title": "Why the Mysore peta", "caption": "ಹೊಸ caption", "platforms": ["instagram"], "when": ""})
+    assert json.loads(core.one("SELECT script FROM videos WHERE id=?", vid)["script"])["youtube_title"] == "Why the Mysore peta"
+    assert core.one("SELECT due FROM videos WHERE id=?", vid)["due"] is None
+    v = next(x for x in own.web_list() if x["id"] == vid); assert v["state"] == "ready" and v["slot"] == "Sun 27 Dec, 19:00"
+    # unscheduled here: waiting for the OK again, so Telegram's Approve works; scheduled again from the page
+    own.web_unschedule(vid); assert core.one("SELECT state FROM videos WHERE id=?", vid)["state"] == "review"
+    assert next(x for x in own.web_list() if x["id"] == vid)["state"] == "review"
+    assert own.web_schedule(vid) == "Sun 27 Dec, 19:00" and core.one("SELECT state FROM videos WHERE id=?", vid)["state"] == "ready"
+    monkeypatch.setattr(pl, "last_slot", lambda c, now: now); out = []
+    monkeypatch.setattr(pl, "start_posting", lambda v, c: out.append(v["id"])); pl.post_once(); assert out == [vid]  # the queue still posts it
+    own.web_drop(vid); assert core.one("SELECT state FROM videos WHERE id=?", vid)["state"] == "dropped" and not any(x["id"] == vid for x in own.web_list())

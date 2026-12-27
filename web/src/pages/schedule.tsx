@@ -1,5 +1,5 @@
 import * as React from "react"
-import { CalendarClockIcon, CalendarXIcon, FilmIcon, TrashIcon, UploadIcon } from "lucide-react"
+import { CalendarClockIcon, CalendarXIcon, ExternalLinkIcon, FilmIcon, SparklesIcon, TrashIcon, UploadIcon } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -32,19 +32,31 @@ function send(file: File, onProgress: (f: number) => void) {
 function stateBadge(v: OwnVideo) {
   if (v.state === "intake") return <Badge variant="secondary"><Spinner className="size-3" />Checking the file</Badge>
   if (v.state === "failed") return <Badge variant="destructive">Couldn't use it</Badge>
-  if (v.state === "ready") return <Badge variant="success">Scheduled · {v.when ?? "next free slot"}</Badge>
+  if (v.state === "ready") return <Badge variant="success">Scheduled · {v.when ?? (v.slot ? `next in line, ${v.slot}` : "next free slot")}</Badge>
   if (v.state === "posting") return <Badge variant="brand">Posting now</Badge>
   if (v.state === "posted") return <Badge variant="outline">Posted</Badge>
+  if (v.state === "review") return <Badge variant="brand">Waiting for your OK</Badge>
   return <Badge variant="warning">Needs details</Badge>
 }
+
+function Player({ v }: { v: OwnVideo }) {
+  // preload="none" keeps a long list light: only the poster loads until you press play
+  if (v.video) return <video controls playsInline preload="none" poster={v.still ? `/api/videos/${v.id}/still?${v.state}` : undefined} src={`/api/videos/${v.id}/video`} className="size-full bg-black object-contain" aria-label={`Video #${v.id}`} />
+  if (v.still) return <img src={`/api/videos/${v.id}/still?${v.state}`} alt="" className="size-full object-cover" />
+  return <div className="text-muted-foreground flex size-full items-center justify-center"><FilmIcon className="size-8" /></div>
+}
+
+const NAMES: Record<string, string> = { instagram: "Instagram", facebook: "Facebook", youtube: "YouTube" }
+function postState(s: string) { return s === "sent" ? "posted" : s === "manual" ? "yours to post" : s === "failed" ? "couldn't post" : s === "unsure" ? "not sure it went" : "posting" }
 
 function VideoCard({ v, pages, changed }: { v: OwnVideo; pages: Page[]; changed: (list: OwnVideo[]) => void }) {
   const page = pages.find(p => p.id === (v.page ?? (pages.length === 1 ? pages[0].id : "")))
   const onFor = (p?: Page) => PLATFORMS.filter(x => (p?.platforms[x.id] ?? "off") !== "off").map(x => x.id)
-  const [f, setF] = React.useState({ page: page?.id ?? "", caption: v.caption, hashtags: v.hashtags.join(" "), platforms: v.platforms.length ? v.platforms : onFor(page), when: v.due_local, ai: v.ai })
+  const [f, setF] = React.useState({ page: page?.id ?? "", title: v.post_title, caption: v.caption, hashtags: v.hashtags.join(" "), platforms: v.platforms.length ? v.platforms : onFor(page), when: v.due_local, ai: v.ai })
   const [pick, setPick] = React.useState(!!v.due_local)
   const { busy, run } = useAction()
-  const editable = v.state === "draft" || v.state === "ready"
+  const editable = v.state === "draft" || v.state === "review" || v.state === "ready"
+  const waiting = v.state === "draft" || v.state === "review"
   const body = () => ({ ...f, when: pick ? f.when : "" })
   const act = (name: string, fn: () => Promise<OwnVideo[]>, msg: string) => run(name, async () => { try { changed(await fn()); toast.success(msg) } catch (e) { fail(e) } })
   const save = () => act("save", () => api.put<OwnVideo[]>(`/api/videos/${v.id}`, body()), v.state === "ready" ? "Saved. Still scheduled." : "Saved.")
@@ -54,27 +66,44 @@ function VideoCard({ v, pages, changed }: { v: OwnVideo; pages: Page[]; changed:
   return (
     <Card className="gap-0 overflow-hidden py-0">
       <div className="grid gap-0 sm:grid-cols-[180px_1fr]">
-        <div className="bg-muted relative h-56 sm:h-auto sm:aspect-[9/16]">
-          {v.still ? <img src={`/api/videos/${v.id}/still?${v.state}`} alt="" className="size-full object-cover" /> : <div className="text-muted-foreground flex size-full items-center justify-center"><FilmIcon className="size-8" /></div>}
-          <span className="bg-background/85 absolute top-2 left-2 rounded-md px-1.5 py-0.5 font-mono text-xs font-semibold backdrop-blur">#{v.id}</span>
+        <div className="bg-muted relative mx-auto aspect-[9/16] w-full max-w-[260px] sm:max-w-none">
+          <Player v={v} />
+          <span className="bg-background/85 pointer-events-none absolute top-2 left-2 rounded-md px-1.5 py-0.5 font-mono text-xs font-semibold backdrop-blur">#{v.id}</span>
         </div>
         <div className="grid content-start gap-4 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold">{v.title}</div>
-              {v.info.seconds && <div className="text-muted-foreground text-xs">{v.info.seconds} s · {v.info.width}×{v.info.height}</div>}
+              <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 text-xs">
+                {v.made ? <span className="inline-flex items-center gap-1"><SparklesIcon className="size-3" />Made by Claude{v.style ? ` · ${v.style}` : ""}</span> : <span>Your video</span>}
+                {!!v.info.seconds && <span>· {v.info.seconds} s · {v.info.width}×{v.info.height}</span>}
+              </div>
             </div>
             {stateBadge(v)}
           </div>
           {v.state === "failed" && <p className="text-destructive text-sm">{v.error}</p>}
+          {!editable && v.preview && (
+            <div className="grid gap-1.5">
+              <div className="text-muted-foreground text-xs font-medium">Caption</div>
+              <p className="bg-muted/50 rounded-md border p-3 text-sm whitespace-pre-wrap">{v.preview}</p>
+            </div>
+          )}
+          {v.posts.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {v.posts.map(p => p.url
+                ? <a key={p.platform} href={p.url} target="_blank" rel="noreferrer" className="hover:bg-accent inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs font-medium">{NAMES[p.platform]}: {postState(p.status)}<ExternalLinkIcon className="size-3" /></a>
+                : <span key={p.platform} className="inline-flex h-7 items-center rounded-md border px-2 text-xs">{NAMES[p.platform]}: {postState(p.status)}</span>)}
+            </div>
+          )}
           {editable && (
             <>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Page" htmlFor={id("page")}>
-                  <Select value={f.page} onValueChange={x => setF({ ...f, page: x, platforms: onFor(pages.find(p => p.id === x)) })}>
+                  <Select value={f.page} disabled={v.made} onValueChange={x => setF({ ...f, page: x, platforms: onFor(pages.find(p => p.id === x)) })}>
                     <SelectTrigger id={id("page")}><SelectValue placeholder="Choose a page" /></SelectTrigger>
                     <SelectContent>{pages.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
                   </Select>
+                  {v.made && <p className="text-muted-foreground text-xs">Claude made it for this page.</p>}
                 </Field>
                 <div className="grid content-start gap-2">
                   <div className="flex items-center justify-between gap-2">
@@ -82,11 +111,14 @@ function VideoCard({ v, pages, changed }: { v: OwnVideo; pages: Page[]; changed:
                     <div className="flex items-center gap-2"><Label htmlFor={id("pick")} className="text-muted-foreground text-xs font-normal">Pick a time</Label><Switch id={id("pick")} checked={pick} onCheckedChange={setPick} /></div>
                   </div>
                   {pick ? <Input id={id("when")} type="datetime-local" value={f.when} onChange={e => setF({ ...f, when: e.target.value })} />
-                    : <div id={id("when")} className="text-muted-foreground flex h-9 items-center rounded-md border border-dashed px-3 text-sm">Next free slot{v.slot ? `: ${v.slot}` : ""}</div>}
+                    : <div id={id("when")} className="text-muted-foreground flex h-9 items-center rounded-md border border-dashed px-3 text-sm">{v.made ? "Next posting time" : "Next free slot"}{v.slot ? `: ${v.slot}` : ""}</div>}
                   {pick && <p className="text-muted-foreground text-xs">In your page's time zone.</p>}
                 </div>
               </div>
-              <Field label="Caption" htmlFor={id("cap")} hint="Posted exactly as you type it.">
+              <Field label="Title" htmlFor={id("title")} hint={`YouTube shows it above the video, and Facebook uses it too. ${100 - f.title.length} characters left.`}>
+                <Input id={id("title")} maxLength={100} value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="What the video is about" />
+              </Field>
+              <Field label="Caption" htmlFor={id("cap")} hint={v.made ? "Claude wrote this. It's posted exactly as it reads here, so edit it freely." : "Posted exactly as you type it."}>
                 <Textarea id={id("cap")} rows={4} value={f.caption} onChange={e => setF({ ...f, caption: e.target.value })} placeholder="Your caption" />
               </Field>
               <Field label="Hashtags" htmlFor={id("tags")} hint="Separated by spaces. The page's own hashtags are added after these.">
@@ -109,9 +141,9 @@ function VideoCard({ v, pages, changed }: { v: OwnVideo; pages: Page[]; changed:
             </>
           )}
           <div className="flex flex-wrap gap-2">
-            {v.state === "draft" && <Button onClick={schedule} disabled={!!busy || !f.page || !f.caption.trim() || (pick && !f.when)}>{busy === "schedule" ? <Spinner /> : <CalendarClockIcon />}Schedule</Button>}
-            {editable && <Button variant={v.state === "draft" ? "outline" : "default"} onClick={save} disabled={!!busy}>{busy === "save" && <Spinner />}Save</Button>}
-            {v.state === "ready" && <Button variant="outline" onClick={() => act("un", () => api.post<OwnVideo[]>(`/api/videos/${v.id}/unschedule`), "Unscheduled. It stays here as a draft.")} disabled={!!busy}><CalendarXIcon />Unschedule</Button>}
+            {waiting && <Button onClick={schedule} disabled={!!busy || !f.page || !f.title.trim() || !f.caption.trim() || (pick && !f.when)}>{busy === "schedule" ? <Spinner /> : <CalendarClockIcon />}Schedule</Button>}
+            {editable && <Button variant={waiting ? "outline" : "default"} onClick={save} disabled={!!busy || !f.title.trim()}>{busy === "save" && <Spinner />}Save</Button>}
+            {v.state === "ready" && <Button variant="outline" onClick={() => act("un", () => api.post<OwnVideo[]>(`/api/videos/${v.id}/unschedule`), v.made ? "Unscheduled. It waits for your OK again." : "Unscheduled. It stays here as a draft.")} disabled={!!busy}><CalendarXIcon />Unschedule</Button>}
             {(editable || v.state === "failed") && <Button variant="ghost" className="text-destructive hover:text-destructive" onClick={() => act("drop", () => api.del<OwnVideo[]>(`/api/videos/${v.id}`), "Dropped.")} disabled={!!busy}><TrashIcon />Drop</Button>}
           </div>
         </div>
@@ -120,8 +152,11 @@ function VideoCard({ v, pages, changed }: { v: OwnVideo; pages: Page[]; changed:
   )
 }
 
+// a change made in Telegram (new time or caption) gives the card fresh fields
+const cardKey = (v: OwnVideo) => `${v.id}-${v.state}-${v.due ?? ""}-${v.post_title}-${v.caption}-${v.hashtags.join(" ")}`
+
 export function SchedulePage() {
-  const list = useApi<OwnVideo[]>("/api/videos")
+  const list = useApi<OwnVideo[]>("/api/videos", 30000)  // picks up videos scheduled in Telegram while the page is open
   const pages = useApi<Page[]>("/api/pages")
   const [uploads, setUploads] = React.useState<Upload[]>([])
   const [drag, setDrag] = React.useState(false)
@@ -137,11 +172,11 @@ export function SchedulePage() {
     }
   }
   if (!list.data || !pages.data) return <Skeleton className="h-96" />
-  const waiting = list.data.filter(v => ["intake", "draft", "failed"].includes(v.state))
-  const booked = list.data.filter(v => !["intake", "draft", "failed"].includes(v.state))
+  const waiting = list.data.filter(v => ["intake", "draft", "review", "failed"].includes(v.state))
+  const booked = list.data.filter(v => !["intake", "draft", "review", "failed"].includes(v.state))
   return (
     <div className="grid grid-cols-1 gap-6">
-      <PageHeader title="Schedule" description="Post videos you already have. Upload the original file, type the caption and hashtags exactly as they should appear, and pick a time or the page's next free slot." />
+      <PageHeader title="Schedule" description="Every video that's going out: the ones Claude made and you approved, in Telegram or here, and your own uploads. Play each one, change its caption, hashtags or time, and the bot sees the same change." />
       <Card>
         <CardHeader><CardTitle>Add videos</CardTitle><CardDescription>The file goes to this machine as it is, up to 2 GB each. It's only converted if Instagram or YouTube would refuse it.</CardDescription></CardHeader>
         <CardContent className="grid gap-3">
@@ -162,10 +197,10 @@ export function SchedulePage() {
           <p className="text-muted-foreground text-xs">In Telegram you can also send a video as a file (📎 › File) with your caption, hashtags and a time. Telegram lets the bot fetch files up to 20 MB, so bigger ones go here.</p>
         </CardContent>
       </Card>
-      {waiting.length > 0 && <div className="grid gap-3"><h2 className="text-lg font-semibold">Waiting for details ({waiting.length})</h2>{waiting.map(v => <VideoCard key={`${v.id}-${v.state}`} v={v} pages={pages.data!} changed={list.set} />)}</div>}
+      {waiting.length > 0 && <div className="grid gap-3"><h2 className="text-lg font-semibold">Waiting for you ({waiting.length})</h2>{waiting.map(v => <VideoCard key={cardKey(v)} v={v} pages={pages.data!} changed={list.set} />)}</div>}
       <div className="grid gap-3">
         <h2 className="text-lg font-semibold">Scheduled and recent ({booked.length})</h2>
-        {booked.length ? booked.map(v => <VideoCard key={`${v.id}-${v.state}`} v={v} pages={pages.data!} changed={list.set} />)
+        {booked.length ? booked.map(v => <VideoCard key={cardKey(v)} v={v} pages={pages.data!} changed={list.set} />)
           : <p className="text-muted-foreground rounded-lg border border-dashed p-8 text-center text-sm">Nothing scheduled yet.</p>}
       </div>
     </div>
