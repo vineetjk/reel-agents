@@ -68,17 +68,18 @@ def submit(v, c, script, scenes, duration, d, voice_job=None):
     if pics:
         (w / "style").mkdir(); job["style_refs"] = []
         for k, p in enumerate(pics, 1): shutil.copy(p, w / "style" / f"ref-{k}.jpg"); job["style_refs"].append(f"style/ref-{k}.jpg")
+    job["sound"] = sound_job(c, script)
+    shutil.copy(core.ROOT / "reelagents" / "mix.py", w / "mix.py")  # the cloud mixes with the same code as this machine, whatever version its checkout has
     (w / "job.json").write_text(json.dumps(job, ensure_ascii=False, indent=1))
     if voice_job is None:
         for f in ("voice.mp3", "audio.m4a"): shutil.copy(d / f, w / f)
     else:
         job["voice"] = voice_job; job["duration"] = None
-        shutil.copy(core.ROOT / "reelagents" / "mix.py", w / "mix.py")  # the cloud mixes with the same code as this machine, whatever version its checkout has
         job["voice"]["how"] = voice_steps()
         (w / "voice").mkdir()
         for x in voice_job["lines"]:  # lines recorded on an earlier try go along, so they are not paid for again
             if mix.recorded(d, x["line"], x["want"]):
-                for ext in (".mp3", ".json"):
+                for ext in (".mp3", ".json", ".words.json"):
                     f = mix.line_file(d, x["line"]).with_suffix(ext)
                     if f.exists(): shutil.copy(f, w / "voice" / f.name)
         bed = voice_job.pop("music_file", None)
@@ -90,12 +91,28 @@ def submit(v, c, script, scenes, duration, d, voice_job=None):
     return fire(jid)
 
 
-def voice_steps():
-    """The "Recording the voice" part of CLAUDE.md, sent in the job too, in case the jobs repo's own CLAUDE.md is older than this app."""
+def sound_job(c, script):
+    """What Claude in the cloud makes with the ElevenLabs connector besides the voice: music written for this story, and a few sound effects."""
+    cfg = core.config().get("sound") or {}
+    music = str(cfg.get("music", "story")).lower()
+    sfx = [{"scene": i, "idea": str(x.get("sfx") or "").strip()[:120]} for i, x in enumerate(script["scenes"]) if str(x.get("sfx") or "").strip()][:4] if cfg.get("effects", True) else []
+    out = {"music": music if music in ("story", "bed", "off") else "story", "effects": bool(cfg.get("effects", True)) and bool(sfx), "sfx": sfx,
+           "music_model": cfg.get("music_model", "eleven_music_v2_5"), "sfx_model": cfg.get("sfx_model", "eleven_text_to_sound_v3"),
+           "music_style": c.get("music") or "", "music_mood": str(script.get("music_mood") or "")[:300]}
+    out["how"] = section("Making the music and sound effects", "Make the music and effects with the ElevenLabs connector, save them as music.mp3 and sfx/, list the effects in sfx.json, then run: python3 work/<id>/mix.py sound work/<id>")
+    return out
+
+
+def section(name, fallback):
+    """A part of this app's CLAUDE.md, sent in the job too, in case the jobs repo's own CLAUDE.md is older than this app."""
     f = core.ROOT / "CLAUDE.md"
     text = f.read_text() if f.exists() else ""
-    m = re.search(r"## Recording the voice\n(.*?)(?=\n## )", text, re.S)
-    return m[1].strip() if m else "Record each line with the ElevenLabs connector, then run: python3 work/<id>/mix.py build work/<id>"
+    m = re.search(rf"## {re.escape(name)}\n(.*?)(?=\n## )", text, re.S)
+    return m[1].strip() if m else fallback
+
+
+def voice_steps():
+    return section("Recording the voice", "Record each line with the ElevenLabs connector, then run: python3 work/<id>/mix.py build work/<id>")
 
 
 def fire(jid):
@@ -120,7 +137,7 @@ def collect(v, d):
     # the voice Claude recorded comes back even when the video failed, so a new try never pays for it again
     for name in sorted(names):
         rel = name[len(f"work/{jid}/"):] if name.startswith(f"work/{jid}/") else ""
-        if re.fullmatch(r"voice/line\d+\.(mp3|json)", rel):
+        if re.fullmatch(r"voice/line\d+(\.words)?\.(mp3|json)", rel):
             f = d / rel; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(get(rel))
         elif rel in ("timing.json", "voice.mp3", "audio.m4a"): (d / rel).write_bytes(get(rel))
     if res.get("ok") and f"work/{jid}/out/video.mp4" in names:

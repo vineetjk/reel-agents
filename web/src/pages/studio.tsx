@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Command, Ext, Field, PageHeader, SecretInput, Spinner, StatusIcon, Steps, fail } from "@/components/common"
 import { api, type Studio } from "@/lib/api"
@@ -17,7 +18,7 @@ export function StudioPage({ refresh }: { refresh: () => void }) {
   const [checks, setChecks] = React.useState<{ id: string; ok: boolean; message: string }[] | null>(null)
   const { busy, run } = useAction()
   React.useEffect(() => { if (st.data) setF(x => ({ ...x, cloud_url: st.data!.cloud_url, repo: st.data!.repo, branch: st.data!.branch, git_name: st.data!.git_name, git_email: st.data!.git_email })) }, [st.data])
-  const put = (name: string, body: Partial<typeof f>, msg: string) => run(name, async () => {
+  const put = (name: string, body: Partial<typeof f> & { sound_music?: string; sound_effects?: boolean }, msg: string) => run(name, async () => {
     try { st.set(await api.put<Studio>("/api/studio", body)); setF(x => ({ ...x, elevenlabs: "", cloud_token: "" })); toast.success(msg); refresh() } catch (e) { fail(e) }
   })
   const forget = (what: "elevenlabs" | "cloud") => run(`forget-${what}`, async () => { try { st.set(await api.del<Studio>(`/api/studio/${what}`)); toast.success("Removed."); refresh() } catch (e) { fail(e) } })
@@ -48,6 +49,24 @@ export function StudioPage({ refresh }: { refresh: () => void }) {
               {s.elevenlabs && <Button type="button" variant="ghost" onClick={() => forget("elevenlabs")} disabled={!!busy}><TrashIcon />Remove</Button>}
             </div>
           </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle>Music and sound effects</CardTitle><CardDescription>Made by Claude in the cloud with your ElevenLabs connector, like the reels made by hand in Claude chats. Each one uses ElevenLabs credits.</CardDescription></CardHeader>
+        <CardContent className="grid gap-5">
+          <div role="radiogroup" aria-label="Music" className="grid gap-2 sm:grid-cols-3">
+            {([["story", "Written for each story", "New music for every video, with the mood and tempo of its story."], ["bed", "The page's music", "Three music beds per page, used in turn."], ["off", "No music", "Only voices and sound effects."]] as const).map(([id, title, hint]) => (
+              <button key={id} type="button" role="radio" aria-checked={s.sound_music === id} disabled={!!busy} onClick={() => s.sound_music !== id && put("music", { sound_music: id }, "Music choice saved.")}
+                className={`rounded-lg border p-3 text-left text-sm transition-colors ${s.sound_music === id ? "border-primary bg-primary/5" : "hover:bg-muted/60"}`}>
+                <div className="font-medium">{title}</div><div className="text-muted-foreground mt-0.5">{hint}</div>
+              </button>
+            ))}
+          </div>
+          <label className="flex items-start justify-between gap-4 text-sm">
+            <span><span className="font-medium">Sound effects</span><span className="text-muted-foreground block mt-0.5">A few where the story needs them, like an auto horn, a temple bell or a whoosh.</span></span>
+            <Switch checked={s.sound_effects} disabled={!!busy} onCheckedChange={v => put("fx", { sound_effects: v }, v ? "Sound effects on." : "Sound effects off.")} aria-label="Sound effects" />
+          </label>
         </CardContent>
       </Card>
 

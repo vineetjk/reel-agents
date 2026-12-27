@@ -1,6 +1,6 @@
 """ElevenLabs voice and music. Either this machine records the voice with your ElevenLabs key (voice.by: pi),
 or Claude in the cloud records it with your ElevenLabs connector (voice.by: cloud). The mixing is the same: see mix.py."""
-import base64, json
+import base64, json, re, unicodedata
 import requests
 from . import core, mix
 
@@ -34,9 +34,29 @@ def lines(c, script):
             raise ValueError(f"this script was written for {s['speaker']}, who is no longer one of the page's characters ({', '.join(c['cast'])}). Tap Change words to write it again for them.")
         voice = c["cast"][s["speaker"]].get("voice")
         if not voice: raise Budget(f"No ElevenLabs voice is set for {s['speaker']}. Send: set {s['speaker']}'s voice to <voice id>")
-        want = {"text": s["narration"], "voice": voice, "model": cfg["model"], **({"language_code": c["language_code"]} if c.get("language_code") else {})}
-        out.append({"line": i, "speaker": s["speaker"], "voice_id": voice, "text": s["narration"], "want": want})
+        text = spoken(s, cfg["model"])
+        want = {"text": text, "voice": voice, "model": cfg["model"], **({"language_code": c["language_code"]} if c.get("language_code") else {})}
+        out.append({"line": i, "speaker": s["speaker"], "voice_id": voice, "text": text, "want": want})
     return out
+
+
+TAGS = ("eleven_v3", "eleven_v4")  # models that act on voice directions like [excited] instead of reading them out
+
+
+def bare(text):
+    """The words alone: voice directions in square brackets and punctuation taken out, for comparing a delivery with the approved narration."""
+    t = re.sub(r"\[[^\]]*\]", " ", str(text))
+    return "".join(ch if unicodedata.category(ch)[0] in "LMN" or ch in "\u200c\u200d" else " " for ch in t).split()
+
+
+def spoken(scene, model):
+    """What the voice model is given. On a model that acts on voice directions: the script's marked-up delivery when its words are exactly
+    the approved narration's, else the narration with the line's tone in front. Other models get the plain narration."""
+    if not str(model).startswith(TAGS): return scene["narration"]
+    dl = re.sub(r"\s+", " ", str(scene.get("delivery") or "")).strip()
+    if dl and len(dl) < 3 * len(scene["narration"]) + 200 and bare(dl) == bare(scene["narration"]): return dl
+    tone = re.sub(r"[^A-Za-z ,'-]", "", str(scene.get("tone") or "")).strip()[:30]
+    return f"[{tone}] {scene['narration']}" if tone else scene["narration"]
 
 
 def _budget(c, chars):

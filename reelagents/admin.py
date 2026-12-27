@@ -492,7 +492,8 @@ def studio_get():
     cl = s.get("cloud") or {}
     return {"elevenlabs": bool(s.get("elevenlabs")), "cloud_url": cl.get("url", ""), "cloud_token": bool(cl.get("token")),
             "repo": st.get("repo", ""), "branch": st.get("branch", "main"), "git_name": st.get("git_name", ""), "git_email": st.get("git_email", ""),
-            "deploy_key": _pub(), "ready": core.studio(), "voice_by": _voice_by()}
+            "deploy_key": _pub(), "ready": core.studio(), "voice_by": _voice_by(),
+            "sound_music": str((core.config().get("sound") or {}).get("music", "story")), "sound_effects": bool((core.config().get("sound") or {}).get("effects", True))}
 
 
 def studio_put(body):
@@ -507,6 +508,10 @@ def studio_put(body):
     if body.get("voice_by") in ("cloud", "pi"):
         f = core.DATA / "config.yaml"; mine = (yaml.safe_load(f.read_text()) or {}) if f.exists() else {}
         mine.setdefault("voice", {})["by"] = body["voice_by"]; core.DATA.mkdir(parents=True, exist_ok=True); f.write_text(yaml.safe_dump(mine, allow_unicode=True, sort_keys=False))
+    snd = {**({"music": body["sound_music"]} if body.get("sound_music") in ("story", "bed", "off") else {}), **({"effects": body["sound_effects"]} if isinstance(body.get("sound_effects"), bool) else {})}
+    if snd:
+        f = core.DATA / "config.yaml"; mine = (yaml.safe_load(f.read_text()) or {}) if f.exists() else {}
+        mine.setdefault("sound", {}).update(snd); core.DATA.mkdir(parents=True, exist_ok=True); f.write_text(yaml.safe_dump(mine, allow_unicode=True, sort_keys=False))
     rep = {k: str(body[k]).strip() for k in ("repo", "branch", "git_name", "git_email") if k in body}
     if rep.get("repo") and not re.fullmatch(r"(git@[\w.\-]+:[\w.\-]+/[\w.\-]+?(\.git)?|https://[\w.\-]+/[\w.\-]+/[\w.\-]+?(\.git)?)", rep["repo"]): raise Problem("The repo should look like git@github.com:you/reel-agents.git")
     if rep.get("git_email") and "@" not in rep["git_email"]: raise Problem("That email address doesn't look right.")

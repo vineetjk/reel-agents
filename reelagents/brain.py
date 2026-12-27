@@ -116,7 +116,7 @@ Turn it into one idea. Check the facts on the web. Keep the owner's intent. titl
 {STYLE_RULE()}""", idea_schema(), web=True)
 
 
-SCRIPT = obj(title=S, scenes=arr(obj(speaker=S, narration=S, visual=S)), caption=S, hashtags=arr(S), youtube_title=S, english=S)
+SCRIPT = obj(title=S, scenes=arr(obj(speaker=S, narration=S, delivery=S, visual=S, tone=S, sfx=S)), music_mood=S, caption=S, hashtags=arr(S), youtube_title=S, english=S)
 
 
 def script(c, idea, notes="", previous=None):
@@ -129,6 +129,10 @@ APPROVED IDEA
 Write the script for a {c.get('seconds', 35)} second vertical video, 5-9 scenes. Open the sources again and use only facts they support.
 - speaker: one of {list(c['cast'])}. narration: natural spoken {c['language']}, about {chars} characters in total, numbers written as words. Scene 1 is the hook. The last scene has a payoff and a light question to viewers.
 - visual: one English sentence on what is seen; the thing being talked about must be on screen.
+- delivery: the same narration, word for word, marked up for the voice actor the way a director would, so even one storyteller sounds alive: audio tags in square brackets right before the words they colour, changed where the feeling changes (1-4 per line), like [curious], [mischievously], [whispers], [excited], [warmly], [surprised], [dramatically], [chuckles], [laughs], [sighs], [gasps], [short pause]. When the storyteller quotes a character, voice them: [childlike voice] for a child, [elderly voice] for a grandparent. Pauses come from punctuation too: ... for a held pause, a dash for a beat, ! and ? for lift. Never add, drop, change or reorder a word; only tags and punctuation may be added. Tags describe how it is spoken, never actions.
+- tone: one or two English words for the line's main feeling, like warm, excited, curious, surprised (used when delivery can't be).
+- sfx: one short sound effect that would make this moment funnier or more vivid (an auto horn, a temple bell, a whoosh, a crowd gasp), or "" for none. Use one in at most three scenes.
+- music_mood: one English line for music written for this story: mood, tempo in BPM, instruments, and how it changes (for example quiet under the joke, then a big joyful finish). Instrumental only.
 - caption: 1-3 friendly {c['language']} lines. hashtags: 3-6. youtube_title: under 90 characters. english: a full English translation of the narration for checking."""
     draft = ask(p, SCRIPT, web=True)
     checked = ask(f"""{brief(c)}

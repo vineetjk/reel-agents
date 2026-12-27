@@ -16,10 +16,15 @@ window.boot=async()=>{
   const env=await get('/job/envelope.json')||{rate:24,v:[]};
   const {width:W,height:H}=job.size;
   const out=document.createElement('canvas');out.width=W;out.height=H;const g=out.getContext('2d');
-  const loud=t=>env.v[Math.floor(t*env.rate)]||0;
-  const player=await mod.create({job,film,W,H,loud});
+  const beats=await get('/job/beats.json')||{bpm:104,beats:[]};
+  // loud(t) is the voice's loudness; loud(t, id) is only that character's, so only the one who speaks moves their mouth
+  const speakerAt=t=>{const s=job.scenes.find(s=>t>=s.start&&t<s.end);return s&&s.speaker};
+  const loud=(t,who)=>who&&speakerAt(t)!==who?0:env.v[Math.floor(t*env.rate)]||0;
+  if(own){const kit=await import('/kit/toon3d.js');kit.useBeats(beats)}
+  const player=await mod.create({job,film,W,H,loud,beats});
   window.frame=(t,q=.93)=>{ // everything must depend on t alone: frames are made in parallel
     g.clearRect(0,0,W,H);g.drawImage(player.renderAt(t),0,0,W,H);
+    if(player.overlay)player.overlay(g,t); // a film's own word cards, hook line and end card
     drawOverlay(g,{t,job,film,W,H});
     return out.toDataURL('image/jpeg',q).slice(23);
   };
