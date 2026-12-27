@@ -160,7 +160,7 @@ CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY, task TEXT, tool TEX
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS asks(id INTEGER PRIMARY KEY, what TEXT, args TEXT, created REAL, done INTEGER DEFAULT 0);
 """
-ADDED = {"videos": {"due": "REAL", "only": "TEXT", "style": "TEXT", "voiced": "TEXT"}}  # columns newer than the first release: posting time, own list of platforms, look, voice lines counted
+ADDED = {"videos": {"due": "REAL", "only": "TEXT", "style": "TEXT", "voiced": "TEXT", "version": "INTEGER"}}  # columns newer than the first release: posting time, own list of platforms, look, voice lines counted, picked version (versions.py)
 _lock, _db = threading.RLock(), {}
 
 

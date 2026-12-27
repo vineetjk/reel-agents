@@ -599,6 +599,7 @@ route("PUT", r"/api/videos/(\d+)")(lambda h, m, b: _own_do(lambda: _own().web_se
 route("POST", r"/api/videos/(\d+)/schedule")(lambda h, m, b: _own_do(lambda: _own().web_schedule(int(m[1]))))
 route("POST", r"/api/videos/(\d+)/unschedule")(lambda h, m, b: _own_do(lambda: _own().web_unschedule(int(m[1]))))
 route("DELETE", r"/api/videos/(\d+)")(lambda h, m, b: _own_do(lambda: _own().web_drop(int(m[1]))))
+route("POST", r"/api/videos/(\d+)/version")(lambda h, m, b: _own_do(lambda: _own().web_version(int(m[1]), int((b or {}).get("n") or 0))))
 route("GET", "/api/update")(lambda h, m, b: _updates().state())
 route("POST", "/api/update/check")(lambda h, m, b: _updates().check(force=True))
 route("POST", "/api/update/apply")(lambda h, m, b: _update_apply(b))
@@ -641,11 +642,31 @@ def _video_still(h, m, b):
     h.send(200, f.read_bytes(), "image/jpeg", {"Cache-Control": "no-cache"})
 
 
+@route("GET", r"/api/videos/(\d+)/versions/(\d+)/still")
+def _version_still(h, m, b):
+    from . import versions
+    f = versions.file(int(m[1]), int(m[2]), "still.jpg")
+    if not f: raise Problem("No picture for that version.")
+    h.send(200, f.read_bytes(), "image/jpeg", {"Cache-Control": "max-age=86400"})
+
+
+@route("GET", r"/api/videos/(\d+)/versions/(\d+)/video")
+def _version_file(h, m, b):
+    from . import versions
+    f = versions.file(int(m[1]), int(m[2]), "video.mp4")
+    if not f: raise Problem("That version isn't here any more.")
+    _send_video(h, f)
+
+
 @route("GET", r"/api/videos/(\d+)/video")
 def _video_file(h, m, b):
     """The video itself, for the player on the Schedule screen. Byte ranges, so phones can play and seek without loading all of it."""
     f = core.DATA / "videos" / m[1] / "video.mp4"
     if not f.is_file(): raise Problem("No video yet.")
+    _send_video(h, f)
+
+
+def _send_video(h, f):
     size = f.stat().st_size; start, end, code = 0, size - 1, 200
     r = re.fullmatch(r"bytes=(\d*)-(\d*)", (h.headers.get("Range") or "").strip())
     if r and (r[1] or r[2]):

@@ -253,7 +253,7 @@ def _shown():
 
 def web_list():
     """Every video that is waiting for you, scheduled, posting or posted in the last week: your uploads and the videos Claude made, from Telegram or this page."""
-    from . import styles
+    from . import styles, versions
     from .pipeline import full_caption
     chans, out = core.channels(), []
     for v in _shown():
@@ -272,6 +272,8 @@ def web_list():
                     "slot": when_text(in_line(v, c) if queued else next_free(c, v["id"])) if c and (queued or (v["state"] in ("draft", "review") and not v["due"])) else None,
                     "error": v["error"] if v["state"] == "failed" else None, "info": info, "posts": posts,
                     "still": (vdir(v["id"]) / "still.jpg").exists() or (vdir(v["id"]) / "video.mp4").exists(), "video": (vdir(v["id"]) / "video.mp4").exists(),
+                    "version": v["version"] or 0, "versions": kept if len(kept := versions.listing(v) if v["idea"] is not None else []) > 1 else [],
+                    "can_pick": v["state"] in versions.PICKABLE,
                     "preview": full_caption(c, {"caption": s.get("caption", ""), "hashtags": s.get("hashtags", []), "ai": s.get("ai", True)}) if c and s else ""})
     return out
 
@@ -346,3 +348,12 @@ def web_drop(i):
     if v["idea"] is not None:
         from . import progress
         progress.update(i)
+
+
+def web_version(i, n):
+    """The Schedule screen's Use button: an earlier look becomes the video that is posted. Copies files on this machine; nothing is made again."""
+    from . import versions
+    v, x, changed = versions.pick(i, int(n))
+    if changed:
+        name = next((y["style"] for y in versions.listing(v) if y["n"] == x["n"]), "") or "same look"
+        _told(v, f"🗂 <b>#{i} {esc(v['title'])}</b> now uses version {x['n']}: {esc(name)}")

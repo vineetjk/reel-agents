@@ -1,9 +1,10 @@
 import * as React from "react"
-import { CalendarClockIcon, CalendarXIcon, ExternalLinkIcon, FilmIcon, SparklesIcon, TrashIcon, UploadIcon } from "lucide-react"
+import { CalendarClockIcon, CalendarXIcon, CheckIcon, ExternalLinkIcon, FilmIcon, LayersIcon, PlayIcon, SparklesIcon, TrashIcon, UploadIcon } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -11,7 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { Field, PageHeader, Spinner, fail } from "@/components/common"
-import { api, ApiError, type OwnVideo, type Page, type Platform } from "@/lib/api"
+import { api, ApiError, type OwnVideo, type Page, type Platform, type StyleVersion } from "@/lib/api"
 import { useAction, useApi } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
@@ -41,9 +42,59 @@ function stateBadge(v: OwnVideo) {
 
 function Player({ v }: { v: OwnVideo }) {
   // preload="none" keeps a long list light: only the poster loads until you press play
-  if (v.video) return <video controls playsInline preload="none" poster={v.still ? `/api/videos/${v.id}/still?${v.state}` : undefined} src={`/api/videos/${v.id}/video`} className="size-full bg-black object-contain" aria-label={`Video #${v.id}`} />
-  if (v.still) return <img src={`/api/videos/${v.id}/still?${v.state}`} alt="" className="size-full object-cover" />
+  const k = `${v.state}-${v.version}`  // a new picked version gets a fresh picture and file, not the browser's copy of the old one
+  if (v.video) return <video controls playsInline preload="none" poster={v.still ? `/api/videos/${v.id}/still?${k}` : undefined} src={`/api/videos/${v.id}/video?v=${v.version}`} className="size-full bg-black object-contain" aria-label={`Video #${v.id}`} />
+  if (v.still) return <img src={`/api/videos/${v.id}/still?${k}`} alt="" className="size-full object-cover" />
   return <div className="text-muted-foreground flex size-full items-center justify-center"><FilmIcon className="size-8" /></div>
+}
+
+// every look this video was made in; Use makes one the video that is posted (files on the machine, nothing made again)
+function Versions({ v, busy, use }: { v: OwnVideo; busy: string | null; use: (n: number) => void }) {
+  const [open, setOpen] = React.useState<StyleVersion | null>(null)
+  const label = (x: StyleVersion) => x.style || "Same look"
+  return (
+    <div className="grid gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-medium"><LayersIcon className="text-muted-foreground size-3.5" />Versions ({v.versions.length})</div>
+        <span className="text-muted-foreground text-xs">{v.can_pick ? "Switching uses the video already made. Nothing is made again." : "This one has gone out."}</span>
+      </div>
+      <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="list" aria-label={`Versions of video #${v.id}`}>
+        {v.versions.map(x => (
+          <div key={x.n} role="listitem" className={cn("grid w-28 shrink-0 content-start gap-1.5 rounded-lg border p-1.5", x.current && "border-brand ring-brand/30 ring-2")}>
+            <button type="button" onClick={() => setOpen(x)} className="focus-visible:ring-ring/50 group relative aspect-[9/16] overflow-hidden rounded-md bg-black outline-none focus-visible:ring-[3px]" aria-label={`Watch version ${x.n}, ${label(x)}`}>
+              <img src={`/api/videos/${v.id}/versions/${x.n}/still`} alt="" className="size-full object-cover" loading="lazy" />
+              <span className="absolute inset-0 grid place-items-center bg-black/0 transition-colors group-hover:bg-black/30"><PlayIcon className="size-6 text-white opacity-0 drop-shadow transition-opacity group-hover:opacity-100" /></span>
+              <span className="bg-background/85 absolute top-1 left-1 rounded px-1 font-mono text-[10px] font-semibold">{x.n}</span>
+            </button>
+            <div className="min-w-0">
+              <div className="truncate text-xs font-medium" title={label(x)}>{label(x)}</div>
+              <div className="text-muted-foreground truncate text-[10px]" title={x.when}>{x.when}</div>
+              {x.old_words && <div className="text-warning truncate text-[10px]" title="Made before the words changed: its voice says the old lines">Earlier words</div>}
+            </div>
+            {x.current ? <Badge variant="brand" className="justify-center"><CheckIcon />Goes out</Badge>
+              : v.can_pick ? <Button size="sm" variant="outline" className="h-7 text-xs" disabled={!!busy} onClick={() => use(x.n)}>{busy === `use${x.n}` ? <Spinner /> : null}Use</Button> : null}
+          </div>
+        ))}
+      </div>
+      <Dialog open={!!open} onOpenChange={o => !o && setOpen(null)}>
+        <DialogContent className="sm:max-w-sm">
+          {open && <>
+            <DialogHeader>
+              <DialogTitle>Version {open.n}: {label(open)}</DialogTitle>
+              <DialogDescription>Made {open.when}.{open.old_words ? " It was made before the words changed, so its voice says the old lines." : ""}</DialogDescription>
+            </DialogHeader>
+            <div className="mx-auto aspect-[9/16] max-h-[60vh] overflow-hidden rounded-lg bg-black">
+              <video controls playsInline autoPlay src={`/api/videos/${v.id}/versions/${open.n}/video`} poster={`/api/videos/${v.id}/versions/${open.n}/still`} className="size-full object-contain" aria-label={`Version ${open.n}`} />
+            </div>
+            <DialogFooter>
+              {open.current ? <Badge variant="brand"><CheckIcon />This is the one that goes out</Badge>
+                : v.can_pick && <Button disabled={!!busy} onClick={() => { use(open.n); setOpen(null) }}><CheckIcon />Use this one</Button>}
+            </DialogFooter>
+          </>}
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
 }
 
 const NAMES: Record<string, string> = { instagram: "Instagram", facebook: "Facebook", youtube: "YouTube" }
@@ -82,6 +133,7 @@ function VideoCard({ v, pages, changed }: { v: OwnVideo; pages: Page[]; changed:
             {stateBadge(v)}
           </div>
           {v.state === "failed" && <p className="text-destructive text-sm">{v.error}</p>}
+          {v.versions.length > 1 && <Versions v={v} busy={busy} use={n => act(`use${n}`, () => api.post<OwnVideo[]>(`/api/videos/${v.id}/version`, { n }), `Version ${n} is the one that goes out now.`)} />}
           {!editable && v.preview && (
             <div className="grid gap-1.5">
               <div className="text-muted-foreground text-xs font-medium">Caption</div>
@@ -153,7 +205,7 @@ function VideoCard({ v, pages, changed }: { v: OwnVideo; pages: Page[]; changed:
 }
 
 // a change made in Telegram (new time or caption) gives the card fresh fields
-const cardKey = (v: OwnVideo) => `${v.id}-${v.state}-${v.due ?? ""}-${v.post_title}-${v.caption}-${v.hashtags.join(" ")}`
+const cardKey = (v: OwnVideo) => `${v.id}-${v.state}-${v.version}-${v.due ?? ""}-${v.post_title}-${v.caption}-${v.hashtags.join(" ")}`
 
 export function SchedulePage() {
   const list = useApi<OwnVideo[]>("/api/videos", 30000)  // picks up videos scheduled in Telegram while the page is open

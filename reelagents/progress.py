@@ -91,6 +91,10 @@ def text(v):
     err = problem(v)
     if err: lines += ["", f"<i>{esc(err[:500])}</i>"]
     if v["session"]: lines += ["", f"Claude's run in the cloud: {esc(v['session'])}"]
+    from . import versions
+    kept = versions.listing(v) if v["state"] in versions.PICKABLE else []
+    cur = next((x for x in kept if x["current"]), None)
+    if cur and len(kept) > 1: lines += ["", f"🗂 Version {cur['n']} of {len(kept)} ({esc(cur['style'] or 'same look')}) is the one that goes out."]
     if v["state"] == "failed": lines += ["", "Try again picks up at the step that stopped, and keeps the script and every voice line already made."]
     return "\n".join(lines)
 
@@ -98,6 +102,10 @@ def text(v):
 def buttons(v):
     if v["state"] == "failed": return tg.keys([("🔁 Try again", f"vid:retry:{v['id']}"), ("🗑 Drop", f"vid:drop:{v['id']}")])
     if v["state"] in ("script", "voice", "submit", "cloud") and v["tries"] and v["next_try"] > time.time(): return tg.keys([("▶️ Try now", f"vid:retry:{v['id']}")])
+    from . import versions
+    if v["state"] in versions.PICKABLE:
+        n = len(versions.all_of(v["id"]))
+        if n > 1: return tg.keys([(f"🗂 Versions ({n})", f"ver:list:{v['id']}")])
     return None
 
 

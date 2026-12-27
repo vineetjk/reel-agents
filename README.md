@@ -96,6 +96,7 @@ From here on, everything happens in Telegram.
 3. Tap **Make it in …**, or **Another style** for the full list. You can also answer *2*, *2 in pixel art*, *2 in 12* (a style's number) or a look of your own such as *2 in watercolour storybook*.
 4. Claude writes the script, Claude in the cloud records it with ElevenLabs and makes the video in that style. Nothing more is needed from you until the video arrives in Telegram.
 5. **Approve for** the next free slot, or **Approve, another time**. You can also ask for changes to the picture or words, or a **New style** (same voice, new film).
+   Every version stays: **All versions** on the card (or `/versions 12`, or the **Versions** strip on the Schedule screen) shows each look, and **Use** makes an earlier one the video that is posted, with no new render. A week after a video is posted, only the version that went out is kept.
 6. It is posted at that time, and you get the link.
 
 **Styles**

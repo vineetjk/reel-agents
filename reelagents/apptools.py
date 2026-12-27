@@ -7,7 +7,7 @@ import html, inspect, json, re, time
 from . import core, styles
 
 S, I, B = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
-ASKS = ("make_ideas", "find_ideas", "show_styles", "change_video", "pause_page", "page_settings", "learn_style", "offer_post_now")
+ASKS = ("make_ideas", "find_ideas", "show_styles", "change_video", "pause_page", "page_settings", "learn_style", "offer_post_now", "show_versions")
 
 
 def plain(t): return html.unescape(re.sub(r"<[^>]+>", "", t))
@@ -75,6 +75,17 @@ def offer_post_now(video):
     _video(video, ("ready",)); _ask("offer_post_now", video=int(video)); return f"The owner gets a Post now button for #{video}. It is posted only if they press it."
 
 
+def show_versions(video):
+    """Lists the looks a video was made in and sends the owner a card with a Use button on each."""
+    from . import versions
+    v = _video(video); kept = versions.listing(v)
+    if len(kept) < 2: return f"#{video} has {'only one version' if kept else 'no kept versions yet'}, so there is nothing to pick."
+    have = "\n".join(f"{versions.label(x)} · made {x['when']}" + (" · goes out now" if x["current"] else "") for x in kept)
+    if v["state"] not in versions.PICKABLE: return f"{have}\n#{video} is {v['state']} now, so its version can't be switched."
+    _ask("show_versions", video=int(video))
+    return f"{have}\nThe owner gets these with a Use button on each. The posted video changes only if they press one; nothing is rendered again."
+
+
 def tool(f, about, **props):
     need = [k for k, x in inspect.signature(f).parameters.items() if x.default is inspect.Parameter.empty]
     return {"f": f, "name": f.__name__, "description": about, "inputSchema": {"type": "object", "properties": props, "required": need, "additionalProperties": False}}
@@ -89,4 +100,5 @@ def tools():
             tool(pause_page, "Pause a page (no new videos or posts) or let it run again.", page=S, paused=B),
             tool(page_settings, "Make a new page or change a page's settings (theme, cast, posting days and times...) from the owner's words; they press Save.", request=S, page=S),
             tool(learn_style, "Start learning a new video style from examples the owner will send.", name=S),
-            tool(offer_post_now, "Offer the owner a button to post a ready video now.", video=I)]
+            tool(offer_post_now, "Offer the owner a button to post a ready video now.", video=I),
+            tool(show_versions, "List the versions of a numbered video (each look it was made in; a remake in a new style keeps the older ones) and send the owner a card with a Use button on each, for going back to an earlier look. Switching never re-renders.", video=I)]

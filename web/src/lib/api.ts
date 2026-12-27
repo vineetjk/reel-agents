@@ -75,4 +75,6 @@ export type OwnVideo = {
   platforms: Platform[]; ai: boolean; due: number | null; due_local: string; when: string | null; slot: string | null; error: string | null
   info: { seconds?: number; width?: number; height?: number }; still: boolean; video: boolean; preview: string
   posts: { platform: Platform; status: string; url: string | null }[]
+  version: number; versions: StyleVersion[]; can_pick: boolean
 }
+export type StyleVersion = { n: number; style: string; made: number; when: string; current: boolean; old_words: boolean; note: string }
