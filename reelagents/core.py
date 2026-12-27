@@ -9,12 +9,26 @@ FROZEN = getattr(sys, "frozen", False)  # True inside the installed app built by
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))  # bundled files: config.example.yaml, channels/, deploy/, webui
 
 
-def system_env(env):
+def _bundled(p, bundle):
+    """True for a folder of an installed reel-agents app: this one, or an older one whose setting a restart carried over."""
+    p = Path(p)
+    try:
+        if bundle and (p == Path(bundle) or Path(bundle) in p.parents): return True
+    except (OSError, ValueError): pass
+    return p.name == "_internal" and (p / "base_library.zip").exists()
+
+
+def system_env(env, bundle=None):
     """The installed Linux app's starter points LD_LIBRARY_PATH at the app's own bundled libraries, among them an old libstdc++.
     Programs started from the app (ffmpeg, ffprobe, git, ssh, Claude Code) then load those instead of the system's and fail to start
     ("version GLIBCXX_3.4.32 not found"), so ffprobe exits with 1 and prints nothing. They get the machine's own setting back here.
+    The value the starter saved as LD_LIBRARY_PATH_ORIG can itself hold an app folder: after "Update now" or a restart from the
+    setup page, the new copy is started from the old one, whose setting still pointed at its bundle. Those folders are left out too.
     The running app is not affected: the loader read the variable when it started."""
-    if "LD_LIBRARY_PATH_ORIG" in env: env["LD_LIBRARY_PATH"] = env.pop("LD_LIBRARY_PATH_ORIG")
+    bundle = bundle if bundle is not None else getattr(sys, "_MEIPASS", "")
+    orig = env.pop("LD_LIBRARY_PATH_ORIG", None)
+    keep = [p for p in (orig or "").split(os.pathsep) if p and not _bundled(p, bundle)]
+    if keep: env["LD_LIBRARY_PATH"] = os.pathsep.join(keep)
     else: env.pop("LD_LIBRARY_PATH", None)
     return env
 
