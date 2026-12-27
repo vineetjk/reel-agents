@@ -3,11 +3,16 @@ timezone: Asia/Kolkata
 claude:
   model: sonnet            # model for ideas, scripts and checks on the Pi (uses your Claude plan)
   timeout_s: 900
-video: {width: 1080, height: 1920, fps: 24}
+video: {width: 1080, height: 1920, fps: 30}
 voice:
   by: cloud                # cloud = Claude in the cloud records it with your ElevenLabs connector; pi = this machine, with your ElevenLabs key
-  model: eleven_v3         # supports Kannada; eleven_v4 does too
+  model: eleven_v4         # ElevenLabs' newest voice model: supports Kannada and acts on voice directions like [excited] and [whispers]
   music_model: music_v2_5
+sound:                     # made in the cloud with your ElevenLabs connector, like the reels made by hand in Claude chats
+  music: story             # story = new music written for each video's story; bed = the page's music beds, used in turn; off = no music
+  effects: true            # a few sound effects where the story needs them (a horn, a whoosh, a temple bell)
+  music_model: eleven_music_v2_5
+  sfx_model: eleven_text_to_sound_v3
 render:
   parallel: 1              # cloud jobs at the same time
   timeout_min: 120

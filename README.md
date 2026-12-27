@@ -116,7 +116,8 @@ Commands (all optional; plain messages work too): `/make /styles /newstyle /type
 ## Good to know
 - Everything is in the data folder: `~/.local/share/reel-agents` on Linux, `~/Library/Application Support/reel-agents` on macOS, `data/` in a source checkout. Page settings are in `channels/`, general settings in `config.yaml`, keys in `secrets.json` (readable by you only, never sent to GitHub or the cloud or back to the browser). Back it up.
 - The setup page listens on your home network (port 8090). It needs your password, but it is plain HTTP, so don't forward that port to the internet.
-- Use your own music by putting mp3 files in `music/<page id>/` inside the data folder.
+- By default Claude in the cloud writes new music for each video's story and adds a few sound effects with your ElevenLabs connector (setup page › Video studio › Music and sound effects, where you can turn them off). Each one uses ElevenLabs credits. To use your own music instead, choose "The page's music" and put mp3 files in `music/<page id>/` inside the data folder.
+- The 3D cartoon look is directed by hand for each video, like the reels made in Claude chats: `studio/examples/channapatna/` is a short finished example, and `CLAUDE.md` › "Directing a 3D cartoon" is the method.
 - If Claude's plan limit is reached, work pauses and is retried every 30 minutes; posting of ready videos continues.
 - If the power fails during a post, the bot asks you whether it went out instead of posting twice.
 - `made_for_kids` is a legal declaration to YouTube. Check it for each page.
