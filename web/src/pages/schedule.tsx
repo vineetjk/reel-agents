@@ -98,7 +98,7 @@ function Versions({ v, busy, use }: { v: OwnVideo; busy: string | null; use: (n:
 }
 
 const NAMES: Record<string, string> = { instagram: "Instagram", facebook: "Facebook", youtube: "YouTube" }
-function postState(s: string) { return s === "sent" ? "posted" : s === "manual" ? "yours to post" : s === "failed" ? "couldn't post" : s === "unsure" ? "not sure it went" : "posting" }
+function postState(s: string) { return s === "sent" ? "posted" : s === "manual" ? "yours to post" : s === "failed" ? "couldn't post" : s === "skipped" ? "left out" : s === "unsure" ? "not sure it went" : "posting" }
 
 function VideoCard({ v, pages, changed }: { v: OwnVideo; pages: Page[]; changed: (list: OwnVideo[]) => void }) {
   const page = pages.find(p => p.id === (v.page ?? (pages.length === 1 ? pages[0].id : "")))

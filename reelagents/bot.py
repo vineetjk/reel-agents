@@ -44,9 +44,14 @@ def status():
     return "\n\n".join(out) or "There are no pages yet. Tell me about one and I'll set it up."
 
 
+def trouble(v):
+    bad = [p["platform"] for p in q("SELECT platform FROM posts WHERE video=? AND (status='failed' OR (status='due' AND tries>0))", v["id"])] if v["state"] == "posting" else []
+    return f" ⚠️ not on {', '.join(bad)} yet" if bad else ""
+
+
 def queue(cid=None):
     rows = q("SELECT * FROM videos WHERE state NOT IN ('posted','dropped') ORDER BY channel, COALESCE(due, ready_at, 9e12), id")
-    out = [f"#{v['id']} {esc(v['title'])} – {pl.LABEL[v['state']]}{' at ' + own.when_text(v['due']) if v['due'] else ''}{' ⚠️' if progress.problem(v) else ''}" for v in rows if not cid or v["channel"] == cid]
+    out = [f"#{v['id']} {esc(v['title'])} – {pl.LABEL[v['state']]}{' at ' + own.when_text(v['due']) if v['due'] else ''}{' ⚠️' if progress.problem(v) else ''}{trouble(v)}" for v in rows if not cid or v["channel"] == cid]
     return ("\n".join(out) + ("\n\n/video and a number shows each step, the problem if there is one, and Claude's run." if any(v["idea"] is not None for v in rows) else "")) if out else "The pipeline is empty. Send /ideas."
 
 
@@ -352,7 +357,9 @@ def on_button(data):
     if kind == "post":
         i, p = int(key), rest[0]
         if act == "sent":
-            ok = q("UPDATE posts SET status='sent' WHERE video=? AND platform=? AND status IN ('manual','unsure')", i, p); pl.finish(i); return "Great!" if ok else "Already handled"
+            ok = q("UPDATE posts SET status='sent' WHERE video=? AND platform=? AND (status IN ('manual','unsure','failed') OR (status='due' AND tries>0))", i, p); pl.finish(i); return "Great!" if ok else "Already handled"
+        if act == "skip":
+            ok = q("UPDATE posts SET status='skipped' WHERE video=? AND platform=? AND (status='failed' OR (status='due' AND tries>0))", i, p); pl.finish(i); return "Left out" if ok else "Already handled"
         ok = q("UPDATE posts SET status='due', tries=0, next_try=0 WHERE video=? AND platform=? AND status IN ('unsure','failed')", i, p)
         q("UPDATE videos SET state='posting' WHERE id=? AND state='posted'", i) if ok else None
         return "Posting again" if ok else "Already handled"

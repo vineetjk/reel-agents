@@ -256,7 +256,7 @@ def full_caption(c, s):
 
 
 def finish(vid):
-    left = one("SELECT COUNT(*) n FROM posts WHERE video=? AND status NOT IN ('sent','failed')", vid)["n"]
+    left = one("SELECT COUNT(*) n FROM posts WHERE video=? AND status NOT IN ('sent','skipped')", vid)["n"]  # a failed one waits for you, so it is never called posted
     if not left and q("UPDATE videos SET state='posted', posted_at=? WHERE id=? AND state='posting'", time.time(), vid):
         progress.update(vid)
         v = one("SELECT * FROM videos WHERE id=?", vid); c = core.channels().get(v["channel"])
@@ -279,7 +279,7 @@ def post_once():
         c = chans.get(p["channel"])
         if not c: continue
         acc, s = core.accounts(c["id"]).get(p["platform"]), json.loads(p["script"])
-        q("UPDATE posts SET status='sending', tries=tries+1 WHERE id=?", p["id"])
+        if not q("UPDATE posts SET status='sending', tries=tries+1 WHERE id=? AND status='due'", p["id"]): continue  # you posted or skipped it a moment ago
         try:
             if not acc: raise RuntimeError("this account is not connected")
             rid, url = publish.SEND[p["platform"]](acc, vdir(p["video"]) / "video.mp4", full_caption(c, s), {**c, "ai_label": s.get("ai", c.get("ai_label", True))}, s)
@@ -289,11 +289,19 @@ def post_once():
             unsure(p, c, e)
         except Exception as e:
             core.log("post", p["platform"], repr(e))
-            if p["tries"] < 3: q("UPDATE posts SET status='due', next_try=?, error=? WHERE id=?", time.time() + [300, 1200, 3600][p["tries"]], str(e)[:400], p["id"])
+            if p["tries"] < 3:
+                again = time.time() + [300, 1200, 3600][p["tries"]]
+                q("UPDATE posts SET status='due', next_try=?, error=? WHERE id=?", again, str(e)[:400], p["id"])
+                if not p["tries"]: tg.say(f"⚠️ #{p['video']} didn't go out on {p['platform']} yet. I'll try 3 more times, next at {own.when_text(again)}.\n<i>{esc(str(e)[:400])}</i>", c["id"], failed_keys(p, False))
             else:
                 q("UPDATE posts SET status='failed', error=? WHERE id=?", str(e)[:400], p["id"])
-                tg.say(f"⚠️ #{p['video']} could not be posted on {p['platform']}.\n<i>{esc(str(e)[:400])}</i>", c["id"], tg.keys([("🔁 Try again", f"post:retry:{p['video']}:{p['platform']}")]))
+                tg.say(f"⚠️ #{p['video']} could not be posted on {p['platform']}.\n<i>{esc(str(e)[:400])}</i>", c["id"], failed_keys(p))
         finish(p["video"])
+
+
+def failed_keys(p, stopped=True):
+    k = f"{p['video']}:{p['platform']}"
+    return tg.keys(*([[("🔁 Try again", f"post:retry:{k}")]] if stopped else []), [("✅ I posted it myself", f"post:sent:{k}"), ("⏭ Leave it out", f"post:skip:{k}")])
 
 
 def unsure(p, c, e):
