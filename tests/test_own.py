@@ -45,6 +45,7 @@ def test_video_is_scheduled_and_posted_on_time(env, monkeypatch):
 
 def test_missed_time_is_asked_about(env, monkeypatch):
     tmp, sent = env; planner(monkeypatch); arrive(tmp, "x"); core.set_video(1, state="ready", due=time.time() - 5 * 3600)
+    monkeypatch.setattr(pl, "last_slot", lambda c, now: None)  # otherwise it also says "no video is ready" when run in the evening
     pl.post_once(); assert core.one("SELECT state FROM videos")["state"] == "draft" and "missed this time" in sent[-1][1]["text"]
     assert bot.on_button("own:ok:1") == "Pick a new time"
 

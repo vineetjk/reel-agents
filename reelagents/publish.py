@@ -2,6 +2,7 @@
 import time
 import requests
 from . import core
+from .voice import ff
 
 
 class Unsure(Exception):
@@ -30,23 +31,63 @@ def final(call):
     return _ok(r)
 
 
+class Refused(RuntimeError):
+    """Meta took the bytes but answered that processing failed. The container may still finish, so it is checked before giving up."""
+
+
 def _push(url, token, f):
     with open(f, "rb") as b:
-        d = _ok(requests.post(url, data=b, timeout=900, headers={"Authorization": "OAuth " + token, "offset": "0", "file_size": str(f.stat().st_size), "Content-Type": "application/octet-stream"}))
+        r = requests.post(url, data=b, timeout=900, headers={"Authorization": "OAuth " + token, "offset": "0", "file_size": str(f.stat().st_size), "Content-Type": "application/octet-stream"})
+    try: why = (r.json().get("debug_info") or {})
+    except (ValueError, AttributeError): why = {}
+    if not r.ok and why.get("type") == "ProcessingFailedError" and "unauthorized" not in str(why.get("message")).lower(): raise Refused(f"{r.status_code}: {why.get('message') or 'processing failed'}")
+    d = _ok(r)
     if d.get("success") is False: raise RuntimeError("the upload was refused")
 
 
+def instagram_copy(f):
+    """Instagram's own rules for a reel: 128 kbps AAC, no edit lists, index at the front. The picture is copied, not made again."""
+    out = f.with_name("instagram.mp4")  # made fresh each time: the owner may have picked another version since
+    try:
+        v = next(x for x in core.probe(f)["streams"] if x["codec_type"] == "video"); n, d = map(int, v["avg_frame_rate"].split("/"))
+        # without an edit list the picture starts a few frames late (its B-frames) and the sound one AAC block late, so the sound is moved to match
+        late = max(0, round((int(v.get("has_b_frames") or 0) * d / n - 1024 / 48000) * 1000))
+        ff("-i", f, "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy", "-af", f"adelay={late}:all=1", "-c:a", "aac", "-b:a", "128k", "-ar", 48000, "-ac", 2, "-map_metadata", -1,
+           "-use_editlist", 0, "-movflags", "+faststart", out)
+        return out
+    except Exception as e:
+        core.log("instagram copy", repr(e)); out.unlink(missing_ok=True); return f
+
+
+def _processed(url, tok, tries):
+    """True once Instagram has finished with the video, False if it is still busy after all the tries."""
+    for _ in range(tries):
+        st = _ok(requests.get(url, headers=_h(tok), params={"fields": "status_code,status"}, timeout=60))
+        if st.get("status_code") == "FINISHED": return True
+        if st.get("status_code") in ("ERROR", "EXPIRED"): raise RuntimeError("Instagram could not process the video: " + str(st.get("status"))[:200])
+        time.sleep(10)
+    return False
+
+
 def instagram(acc, f, text, c, s):
+    small = instagram_copy(f)
+    try: return _instagram(acc, small, text, c)
+    finally:
+        if small != f: small.unlink(missing_ok=True)
+
+
+def _instagram(acc, f, text, c):
     g, tok = _graph(), acc["token"]
     m = _ok(requests.post(f"{g}/{acc['id']}/media", timeout=60, data={"media_type": "REELS", "upload_type": "resumable", "caption": text[:2200], "share_to_feed": "true",
             "is_ai_generated": "true" if c.get("ai_label", True) else "false", "access_token": tok}))["id"]
-    _push(f"https://rupload.facebook.com/ig-api-upload/{core.config()['graph_version']}/{m}", tok, f)
-    for _ in range(60):
-        st = _ok(requests.get(f"{g}/{m}", headers=_h(tok), params={"fields": "status_code,status"}, timeout=60))
-        if st.get("status_code") == "FINISHED": break
-        if st.get("status_code") in ("ERROR", "EXPIRED"): raise RuntimeError("Instagram could not process the video: " + str(st.get("status"))[:200])
-        time.sleep(10)
-    else: raise RuntimeError("Instagram is still processing")
+    up, refused = f"https://rupload.facebook.com/ig-api-upload/{core.config()['graph_version']}/{m}", None
+    for n in range(2):  # nothing is public before media_publish, so sending the file again to the same container is safe
+        try: _push(up, tok, f); refused = None; break
+        except Refused as e:
+            refused = e; core.log("instagram", f"upload {n + 1} refused, checking whether it finishes anyway", repr(e))
+            if _processed(f"{g}/{m}", tok, 6): refused = None; break
+    if not _processed(f"{g}/{m}", tok, 12 if refused else 60):
+        raise RuntimeError(f"Instagram refused the video file ({refused})" if refused else "Instagram is still processing")
     pid = final(lambda: requests.post(f"{g}/{acc['id']}/media_publish", data={"creation_id": m, "access_token": tok}, timeout=120))["id"]
     try: url = _ok(requests.get(f"{g}/{pid}", headers=_h(tok), params={"fields": "permalink"}, timeout=60)).get("permalink", "")
     except Exception: url = ""
